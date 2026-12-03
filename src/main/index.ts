@@ -126,6 +126,28 @@ app.whenReady().then(async () => {
     requestCore('collection.removeDocument', payload)
   )
 
+  ipcMain.handle('core:search.indexStatus', () => requestCore('search.indexStatus'))
+  ipcMain.handle(
+    'core:search.search',
+    async (_e, payload: { query: string; mode?: string; embedding?: Record<string, unknown> }) => {
+      const apiKey = await credentials.get('embedding.apiKey')
+      const embedding = payload.embedding
+        ? { ...payload.embedding, apiKey: apiKey ?? undefined }
+        : undefined
+      return requestCore('search.search', { ...payload, embedding })
+    }
+  )
+  ipcMain.handle('core:embedding.configure', (_e, payload: { kind: string; baseUrl: string; model: string }) =>
+    requestCore('embedding.configure', payload)
+  )
+  ipcMain.handle(
+    'core:embedding.build',
+    async (_e, payload: { kind: string; baseUrl: string; model: string }) => {
+      const apiKey = await credentials.get('embedding.apiKey')
+      return requestCore('embedding.build', { ...payload, apiKey: apiKey ?? undefined })
+    }
+  )
+
   ipcMain.handle('config:recent-libraries', () => config.getRecentLibraries())
   ipcMain.handle('config:add-recent-library', (_e, path: string) => config.addRecentLibrary(path))
   ipcMain.handle('config:get-theme', () => config.getTheme())

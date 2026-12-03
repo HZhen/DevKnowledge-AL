@@ -28,6 +28,9 @@ onMounted(() => {
         <el-menu-item index="/tasks">
           <span>任务</span>
         </el-menu-item>
+        <el-menu-item index="/search">
+          <span>搜索</span>
+        </el-menu-item>
         <el-menu-item index="/settings">
           <span>设置</span>
         </el-menu-item>

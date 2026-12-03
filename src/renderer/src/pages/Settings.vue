@@ -1,9 +1,51 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useSettingsStore } from '../stores/settings'
 
 const settings = useSettingsStore()
 const selfTest = ref('')
+const embedKind = ref<'ollama' | 'openai'>('ollama')
+const embedBaseUrl = ref('http://127.0.0.1:11434')
+const embedModel = ref('')
+const embedApiKey = ref('')
+const embedStatus = ref('')
+
+onMounted(async () => {
+  await loadIndexStatus()
+})
+
+async function saveEmbedding(): Promise<void> {
+  await window.api.embedding.configure({ kind: embedKind.value, baseUrl: embedBaseUrl.value, model: embedModel.value })
+  if (embedApiKey.value) {
+    await window.api.credential.set('embedding.apiKey', embedApiKey.value)
+  }
+  embedStatus.value = '配置已保存（密钥已加密存储）'
+}
+
+async function buildIndex(): Promise<void> {
+  try {
+    const result = await window.api.embedding.build({
+      kind: embedKind.value,
+      baseUrl: embedBaseUrl.value,
+      model: embedModel.value
+    })
+    embedStatus.value = `索引构建完成：${JSON.stringify(result)}`
+  } catch (err) {
+    embedStatus.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
+async function loadIndexStatus(): Promise<void> {
+  try {
+    const status = (await window.api.search.indexStatus()) as { activeProfileId: string | null; profiles: { model: string; state: string }[] }
+    embedStatus.value =
+      status.profiles.length === 0
+        ? '尚无向量索引'
+        : `索引数 ${status.profiles.length}，当前激活：${status.activeProfileId ?? '无'}`
+  } catch {
+    // 忽略
+  }
+}
 
 async function runCredentialSelfTest(): Promise<void> {
   const key = 'settings-self-test'
@@ -44,11 +86,34 @@ async function runCredentialSelfTest(): Promise<void> {
       <el-button @click="runCredentialSelfTest()">自检</el-button>
       <el-alert v-if="selfTest" type="info" :title="selfTest" :closable="false" class="block" />
     </el-card>
+
+    <el-card class="block">
+      <template #header>Embedding（向量检索）</template>
+      <div class="form">
+        <el-select v-model="embedKind" style="width: 160px">
+          <el-option label="Ollama 本地" value="ollama" />
+          <el-option label="OpenAI 兼容" value="openai" />
+        </el-select>
+        <el-input v-model="embedBaseUrl" placeholder="Base URL" style="width: 260px" />
+        <el-input v-model="embedModel" placeholder="模型名" style="width: 200px" />
+        <el-input v-model="embedApiKey" type="password" placeholder="API Key（云端）" style="width: 220px" show-password />
+        <el-button type="primary" @click="saveEmbedding()">保存</el-button>
+        <el-button @click="buildIndex()">构建索引</el-button>
+      </div>
+      <el-alert v-if="embedStatus" type="info" :title="embedStatus" :closable="false" class="block" />
+    </el-card>
   </div>
 </template>
 
 <style scoped>
 .block {
   margin-top: 16px;
+}
+
+.form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
 }
 </style>

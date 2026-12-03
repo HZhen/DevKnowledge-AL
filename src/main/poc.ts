@@ -4,7 +4,9 @@ import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DocumentService } from '../core/application/document-service'
+import { EmbeddingIndexService } from '../core/application/embedding-index-service'
 import { ImportService } from '../core/application/import-service'
+import { SearchService } from '../core/application/search-service'
 import { openDatabase } from '../core/infrastructure/database/db'
 import { migrations } from '../core/infrastructure/database/migrations/001_init'
 import { MigrationRunner } from '../core/infrastructure/database/migrations/runner'
@@ -337,19 +339,110 @@ async function runM2Poc(): Promise<unknown> {
   }
 }
 
+async function runM3Poc(): Promise<unknown> {
+  const base = mkdtempSync(join(tmpdir(), 'devknowledge-m3-'))
+  const results = {
+    keyword: {} as { ok: boolean },
+    vector: {} as { ok: boolean; topDoc: string },
+    hybrid: {} as { ok: boolean },
+    filter: {} as { keyword: boolean; vector: boolean },
+    modelSwitch: {} as { profiles: number; oldRetained: boolean; newActive: boolean },
+    fallback: {} as { degraded: boolean; hits: number }
+  }
+  try {
+    const library = new LibraryService()
+    await library.create(join(base, 'lib'))
+    const importer = new ImportService(library)
+    const docs = new DocumentService(library)
+
+    const write = (name: string, content: string): string => {
+      const path = join(base, name)
+      writeFileSync(path, content, 'utf8')
+      return path
+    }
+
+    const docA = write(
+      'a.md',
+      '# 向量数据库\n\n本文介绍向量检索与余弦相似度。\n\n```python\nimport sqlite_vec\n```\n'
+    )
+    const docB = write('b.md', '# 全文检索\n\nSQLite FTS5 提供中文分词全文检索。\n')
+    const docC = write('c.md', '# 缓存\n\n向量缓存键为 fingerprint 与 chunk hash。\n')
+    const importedA = (await importer.importFiles([docA]))[0]
+    await importer.importFiles([docB])
+    await importer.importFiles([docC])
+
+    const search = new SearchService(() => library.database())
+    const keyword = await search.search({ query: '中文分词', mode: 'keyword' })
+    results.keyword = { ok: keyword.hits.length > 0 && keyword.hits.some((h) => h.title.includes('全文检索')) }
+
+    const fake = { kind: 'fake' as const, model: 'test', baseUrl: '', dimensions: 8 }
+    const vector = await search.search({ query: '余弦相似度', mode: 'vector', embedding: fake })
+    results.vector = { ok: vector.hits.length > 0, topDoc: vector.hits[0]?.title ?? '' }
+
+    const hybrid = await search.search({ query: '检索', mode: 'hybrid', embedding: fake })
+    results.hybrid = { ok: hybrid.hits.length > 0 }
+
+    docs.addTag(importedA.documentId, '向量专题')
+    const tag = docs.list().find((d) => d.id === importedA.documentId)?.tags[0]
+    const filterKeyword = await search.search({ query: '向量', mode: 'keyword', tagId: tag?.id })
+    const filterVector = await search.search({ query: '向量', mode: 'vector', embedding: fake, tagId: tag?.id })
+    results.filter = {
+      keyword: filterKeyword.hits.some((h) => h.documentId === importedA.documentId),
+      vector: filterVector.hits.some((h) => h.documentId === importedA.documentId)
+    }
+
+    const index = new EmbeddingIndexService(() => library.database())
+    await index.ensureActive(fake)
+    await index.ensureActive({ ...fake, model: 'test2' })
+    const status = index.indexStatus()
+    results.modelSwitch = {
+      profiles: status.profiles.length,
+      oldRetained: status.profiles.some((p) => p.model === 'test' && p.state === 'ready'),
+      newActive:
+        status.activeProfileId != null &&
+        status.profiles.find((p) => p.id === status.activeProfileId)?.model === 'test2'
+    }
+
+    const broken = await search.search({
+      query: '中文分词',
+      mode: 'hybrid',
+      embedding: { kind: 'openai', baseUrl: 'http://127.0.0.1:1', model: 'x' }
+    })
+    results.fallback = { degraded: broken.degraded, hits: broken.hits.length }
+
+    const allOk =
+      results.keyword.ok &&
+      results.vector.ok &&
+      results.hybrid.ok &&
+      results.filter.keyword &&
+      results.filter.vector &&
+      results.modelSwitch.profiles >= 2 &&
+      results.modelSwitch.oldRetained &&
+      results.modelSwitch.newActive &&
+      results.fallback.degraded &&
+      results.fallback.hits > 0
+
+    return { module: 'm3', ok: allOk, results }
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+}
+
 export async function runPoc(mode: string): Promise<unknown> {
   if (mode === 'db') return runDbPoc()
   if (mode === 'tokenizer') return runTokenizerPoc()
   if (mode === 'browser') return runBrowserPoc()
   if (mode === 'm1') return runM1Poc()
   if (mode === 'm2') return runM2Poc()
+  if (mode === 'm3') return runM3Poc()
   if (mode === 'all') {
     return {
       db: runDbPoc(),
       tokenizer: runTokenizerPoc(),
       browser: await runBrowserPoc(),
       m1: await runM1Poc(),
-      m2: await runM2Poc()
+      m2: await runM2Poc(),
+      m3: await runM3Poc()
     }
   }
   throw new Error(`unknown poc mode: ${mode}`)

@@ -62,6 +62,17 @@ const api = {
     cancel: (jobId: string): Promise<unknown> => ipcRenderer.invoke('core:task.cancel', { jobId }),
     retry: (jobId: string): Promise<unknown> => ipcRenderer.invoke('core:task.retry', { jobId })
   },
+  search: {
+    search: (query: string, options: Record<string, unknown> = {}): Promise<unknown> =>
+      ipcRenderer.invoke('core:search.search', { query, ...options }),
+    indexStatus: (): Promise<unknown> => ipcRenderer.invoke('core:search.indexStatus')
+  },
+  embedding: {
+    configure: (config: { kind: string; baseUrl: string; model: string }): Promise<unknown> =>
+      ipcRenderer.invoke('core:embedding.configure', config),
+    build: (config: { kind: string; baseUrl: string; model: string }): Promise<unknown> =>
+      ipcRenderer.invoke('core:embedding.build', config)
+  },
   theme: {
     get: (): Promise<'light' | 'dark' | 'system'> => ipcRenderer.invoke('config:get-theme'),
     set: (theme: 'light' | 'dark' | 'system'): Promise<'light' | 'dark' | 'system'> =>

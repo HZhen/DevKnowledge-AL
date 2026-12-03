@@ -2,48 +2,44 @@
 
 ## 当前状态
 
-- 阶段：M0、M1、M2 完成（macOS arm64 已验证；macOS x64、Windows x64 待 CI / 人工验证）。
+- 阶段：M0、M1、M2、M3 完成（macOS arm64 已验证；macOS x64、Windows x64 待 CI / 人工验证）。
 - 环境：Node 24.14.0（npm 11.9.0），macOS arm64，Electron 45.6.0。
 
-## M0 / M1 完成项（保留）
+## M0–M2 完成项（保留）
 
-- 工程骨架、文档、依赖 lockfile；SQLite/FTS5/sqlite-vec/浏览器组件 PoC；
-  库目录、单写锁、迁移恢复、凭证封装、仓储层、空库 UI。详见提交 3e9aaaa、be9a4b3。
+- 工程骨架、原生依赖 PoC、库底座、采集/导入/阅读。详见提交 3e9aaaa、be9a4b3、28a8aae。
 
-## M2 完成项与证据
+## M3 完成项与证据
 
-1. 采集：HTTP（fetch + jsdom + @mozilla/readability + turndown），仅当 HTTP 成功但正文为空 /
-   JS 占位时回退 Playwright Chromium；403/5xx 等错误不通过浏览器绕过。
-2. 安全策略：默认拒绝 loopback/私网/link-local/云元数据/DNS 重绑定；仅测试显式 allowPrivate。
-3. 解析：HTML→Markdown（保留代码块语言）、Markdown/TXT 直通、PDF 文本抽取（无文本层标记 NEEDS_OCR，
-   不生成空文档）。
-4. 入库：staging 写入 → hash 校验 → 移动到 content/<docId>/<versionId> → 数据库事务提交版本/分块/FTS；
-   启动回收孤儿文件与 staging。URL 按 sourceUri、内容按 content_hash 去重，重复导入不重复创建。
-5. 附件：图片按批准 MIME（png/jpeg/gif/webp，≤20MB）下载到 assets/<sha256>.<ext>，Markdown 改为本地相对路径。
-6. 任务：jobs/job_items 状态机，自动重试（最多 3 次，可重试错误）、取消（AbortSignal 传到 fetch/浏览器）。
-7. 文档服务：列表/读取/收藏/软删除/标签/集合；仓储层补齐 document/version/chunk/asset/tag。
-8. UI：文档列表（筛选/收藏/导入 URL 与文件/标签/集合/删除）、阅读器（marked + DOMPurify、版本选择、
-   点击代码块复制）、任务页（状态/取消/重试）。
+1. 关键词检索：chunk_fts 存应用侧分词结果（中文分词 + 标识符原词），查询同一分词流程。
+2. 向量检索：embedding_profiles 记录 provider/model/fingerprint/dimensions/metric；每个 profile 独立 vec0 表；
+   profile 代际切换（换模型新建表并后台全量构建，校验数量后原子切 active，旧索引保留）。
+3. 混合检索：关键词/向量各取候选，RRF `sum(1/(60+rank))` 融合、按 chunk 去重；集合/标签过滤同时作用于两个分支。
+4. Embedding 提供者：Ollama `/api/embed`、OpenAI 兼容 `/embeddings`、测试用 fake（确定性单位向量）。
+5. 降级：无 profile 或 embedding 失败时，混合/语义模式回退关键词并标记 degraded。
+6. UI：搜索页（关键词/语义/混合、集合与标签过滤、命中片段与来源、降级提示）；设置页 Embedding 配置与构建索引。
 
-### 验证证据（`npm run poc:m2`，Electron 运行时 + 打包产物均通过）
+### 验证证据（`npm run poc:m3`，Electron 运行时 + 打包产物均通过）
 
-- markdown 重复导入：第二次 duplicate=true，版本数 1，代码块 ```js 保留。
-- txt 导入成功；HTTP 采集成功，代码语言保留，图片附件落地为本地路径。
-- 关闭重开后离线阅读正常；PDF 无文本返回 NEEDS_OCR；文本 PDF 抽取到正文。
-- 500 错误自动重试 3 次后 failed；慢请求取消后 cancelled。
+- keyword：中文查询命中预期文档。
+- vector：fake 8 维索引后查询命中「向量数据库」。
+- hybrid：融合有结果。
+- filter：集合/标签过滤在关键词与向量分支均生效。
+- modelSwitch：构建 2 个 profile（不同 model），旧 profile ready 保留，新 profile 为 active。
+- fallback：embedding 失败时 degraded=true 且关键词仍返回命中。
 
-其他：`npm run typecheck` 通过；`npm test` 通过（9/9）；`npm run package:mac` 通过；
+其他：`npm run typecheck` 通过；`npm test` 通过（13/13）；`npm run package:mac` 通过；
 打包产物正常模式窗口冒烟存活且无错误日志。
 
 ## 未验证 / 已知限制
 
 - macOS x64、Windows x64 未验证；CI 矩阵见 .github/workflows/ci.yml。
 - 图标与签名/公证未配置。
-- jsdom 31 声明 engines ^24.15，本机 24.14 仅 EBADENGINE 警告，PoC 已实测可用。
-- 采集默认单页；文档站深度/范围控制、预览、域名规则在 M2 后继续细化。
-- 图片附件仅 URL 采集时下载；本地 Markdown 内相对图片暂未复制进库。
-- 任务队列重试定时器为进程内实现，重启后 running 任务恢复为 queued 待 M3 补。
+- 真实 Ollama/OpenAI 未做集成验收（本机无对应服务），提供者为标准实现 + fake PoC 覆盖流程。
+- 混合检索参数（60/40/6–12 段）为方案初值，未做检索评估调优；Recall@10 目标待 M5 评估脚本。
+- 向量过滤采用过量召回（knn 取 200 再过滤）后截断，未做逐步扩大的分页语义。
+- 云端 embedding 密钥经 Main 凭证库注入，不入库/不入备份。
 
 ## 下一步
 
-- 进入 M3：中文全文/向量/混合检索、Ollama 与云端 embedding、profile 代际、搜索页与检索评估。
+- 进入 M4：本地/云端聊天、流式输出、引用校验、对话历史与预算、MCP 只读检索 bridge。

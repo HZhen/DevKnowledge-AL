@@ -46,6 +46,14 @@ export interface DevKnowledgeApi {
     cancel(jobId: string): Promise<unknown>
     retry(jobId: string): Promise<unknown>
   }
+  search: {
+    search(query: string, options?: Record<string, unknown>): Promise<unknown>
+    indexStatus(): Promise<unknown>
+  }
+  embedding: {
+    configure(config: { kind: string; baseUrl: string; model: string }): Promise<unknown>
+    build(config: { kind: string; baseUrl: string; model: string }): Promise<unknown>
+  }
   theme: {
     get(): Promise<'light' | 'dark' | 'system'>
     set(theme: 'light' | 'dark' | 'system'): Promise<'light' | 'dark' | 'system'>

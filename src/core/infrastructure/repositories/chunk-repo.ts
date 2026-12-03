@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import type { Chunk } from '../documents/chunker'
 import { tokenCount } from '../documents/chunker'
+import { tokenize } from '../search/tokenizer'
 
 export class ChunkRepository {
   constructor(private readonly db: Database.Database) {}
@@ -26,7 +27,7 @@ export class ChunkRepository {
         chunkerVersion
       )
       const id = Number(info.lastInsertRowid)
-      insertFts.run(id, '', chunk.headingPath, chunk.content)
+      insertFts.run(id, '', tokenize(chunk.headingPath).join(' '), tokenize(chunk.content).join(' '))
     })
   }
 

@@ -1,8 +1,11 @@
 import { runDatabaseSelfTest } from './infrastructure/database/self-test'
 import { DocumentService } from './application/document-service'
+import { EmbeddingIndexService } from './application/embedding-index-service'
 import { ImportService } from './application/import-service'
+import { SearchService } from './application/search-service'
 import { LibraryError } from './infrastructure/library/errors'
 import { LibraryService } from './infrastructure/library/service'
+import { LibraryMetaRepository } from './infrastructure/repositories/library-meta-repo'
 
 interface CoreRequest {
   requestId: string
@@ -19,6 +22,8 @@ const parentPort = (process as unknown as { parentPort?: ParentPort }).parentPor
 const libraryService = new LibraryService()
 const importService = new ImportService(libraryService)
 const documentService = new DocumentService(libraryService)
+const embeddingIndex = new EmbeddingIndexService(() => libraryService.database())
+const searchService = new SearchService(() => libraryService.database())
 
 function reply(req: CoreRequest, ok: boolean, body: unknown): void {
   parentPort?.postMessage(
@@ -123,6 +128,21 @@ async function handle(req: CoreRequest): Promise<void> {
     case 'collection.removeDocument':
       documentService.removeFromCollection(String(payload.collectionId), String(payload.documentId))
       reply(req, true, { ok: true })
+      break
+    case 'search.search':
+      reply(req, true, await searchService.search(payload as never))
+      break
+    case 'search.indexStatus':
+      reply(req, true, searchService.indexStatus())
+      break
+    case 'embedding.configure': {
+      const config = payload as { kind: string; baseUrl: string; model: string }
+      new LibraryMetaRepository(libraryService.database()).set('embedding_config', JSON.stringify(config))
+      reply(req, true, { ok: true })
+      break
+    }
+    case 'embedding.build':
+      reply(req, true, await embeddingIndex.ensureActive(payload as never))
       break
     default:
       reply(req, false, {
