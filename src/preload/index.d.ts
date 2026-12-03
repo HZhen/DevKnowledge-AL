@@ -3,6 +3,7 @@ export interface DevKnowledgeApi {
   appVersion(): Promise<string>
   platform: string
   chooseLibraryDirectory(): Promise<string | null>
+  chooseFiles(): Promise<string[]>
   library: {
     create(path: string, title?: string): Promise<unknown>
     open(path: string): Promise<unknown>
@@ -18,6 +19,32 @@ export interface DevKnowledgeApi {
     set(key: string, value: string): Promise<void>
     get(key: string): Promise<string | null>
     delete(key: string): Promise<void>
+  }
+  document: {
+    list(options?: Record<string, unknown>): Promise<unknown>
+    read(documentId: string, versionId?: string): Promise<unknown>
+    favorite(documentId: string, favorite: boolean): Promise<unknown>
+    delete(documentId: string): Promise<unknown>
+    addTag(documentId: string, name: string): Promise<unknown>
+    removeTag(documentId: string, tagId: string): Promise<unknown>
+  }
+  tag: {
+    list(): Promise<unknown>
+  }
+  collection: {
+    list(): Promise<unknown>
+    add(name: string): Promise<unknown>
+    addDocument(collectionId: string, documentId: string): Promise<unknown>
+    removeDocument(collectionId: string, documentId: string): Promise<unknown>
+  }
+  import: {
+    urls(urls: string[], options?: Record<string, unknown>): Promise<string>
+    files(paths: string[]): Promise<unknown>
+  }
+  task: {
+    list(): Promise<unknown>
+    cancel(jobId: string): Promise<unknown>
+    retry(jobId: string): Promise<unknown>
   }
   theme: {
     get(): Promise<'light' | 'dark' | 'system'>

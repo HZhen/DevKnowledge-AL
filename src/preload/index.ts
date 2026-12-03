@@ -6,6 +6,7 @@ const api = {
   platform: process.platform,
   chooseLibraryDirectory: (): Promise<string | null> =>
     ipcRenderer.invoke('dialog:choose-library-directory'),
+  chooseFiles: (): Promise<string[]> => ipcRenderer.invoke('dialog:choose-files'),
   library: {
     create: (path: string, title?: string): Promise<unknown> =>
       ipcRenderer.invoke('core:library.create', { path, title }),
@@ -25,6 +26,41 @@ const api = {
       ipcRenderer.invoke('credential:set', key, value),
     get: (key: string): Promise<string | null> => ipcRenderer.invoke('credential:get', key),
     delete: (key: string): Promise<void> => ipcRenderer.invoke('credential:delete', key)
+  },
+  document: {
+    list: (options: Record<string, unknown> = {}): Promise<unknown> =>
+      ipcRenderer.invoke('core:document.list', options),
+    read: (documentId: string, versionId?: string): Promise<unknown> =>
+      ipcRenderer.invoke('core:document.read', { documentId, versionId }),
+    favorite: (documentId: string, favorite: boolean): Promise<unknown> =>
+      ipcRenderer.invoke('core:document.favorite', { documentId, favorite }),
+    delete: (documentId: string): Promise<unknown> =>
+      ipcRenderer.invoke('core:document.delete', { documentId }),
+    addTag: (documentId: string, name: string): Promise<unknown> =>
+      ipcRenderer.invoke('core:document.addTag', { documentId, name }),
+    removeTag: (documentId: string, tagId: string): Promise<unknown> =>
+      ipcRenderer.invoke('core:document.removeTag', { documentId, tagId })
+  },
+  tag: {
+    list: (): Promise<unknown> => ipcRenderer.invoke('core:tag.list')
+  },
+  collection: {
+    list: (): Promise<unknown> => ipcRenderer.invoke('core:collection.list'),
+    add: (name: string): Promise<unknown> => ipcRenderer.invoke('core:collection.add', { name }),
+    addDocument: (collectionId: string, documentId: string): Promise<unknown> =>
+      ipcRenderer.invoke('core:collection.addDocument', { collectionId, documentId }),
+    removeDocument: (collectionId: string, documentId: string): Promise<unknown> =>
+      ipcRenderer.invoke('core:collection.removeDocument', { collectionId, documentId })
+  },
+  import: {
+    urls: (urls: string[], options: Record<string, unknown> = {}): Promise<string> =>
+      ipcRenderer.invoke('core:import.urls', { urls, options }),
+    files: (paths: string[]): Promise<unknown> => ipcRenderer.invoke('core:import.files', { paths })
+  },
+  task: {
+    list: (): Promise<unknown> => ipcRenderer.invoke('core:task.list'),
+    cancel: (jobId: string): Promise<unknown> => ipcRenderer.invoke('core:task.cancel', { jobId }),
+    retry: (jobId: string): Promise<unknown> => ipcRenderer.invoke('core:task.retry', { jobId })
   },
   theme: {
     get: (): Promise<'light' | 'dark' | 'system'> => ipcRenderer.invoke('config:get-theme'),

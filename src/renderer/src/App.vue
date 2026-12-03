@@ -22,6 +22,12 @@ onMounted(() => {
         <el-menu-item index="/">
           <span>知识库</span>
         </el-menu-item>
+        <el-menu-item index="/documents">
+          <span>文档</span>
+        </el-menu-item>
+        <el-menu-item index="/tasks">
+          <span>任务</span>
+        </el-menu-item>
         <el-menu-item index="/settings">
           <span>设置</span>
         </el-menu-item>

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeTheme } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron'
 import { join } from 'node:path'
 import { AppConfigStore, type ThemeSetting } from './config'
 import { requestCore } from './core'
@@ -63,6 +63,18 @@ app.whenReady().then(async () => {
     const [win] = BrowserWindow.getAllWindows()
     return chooseLibraryDirectory(win ?? null)
   })
+  ipcMain.handle('dialog:choose-files', async () => {
+    const [win] = BrowserWindow.getAllWindows()
+    const options: Electron.OpenDialogOptions = {
+      title: '选择要导入的文件',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: '支持的文档', extensions: ['md', 'markdown', 'txt', 'html', 'htm', 'pdf'] }
+      ]
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? [] : result.filePaths
+  })
 
   ipcMain.handle('core:library.create', (_e, payload: { path: string; title?: string }) =>
     requestCore('library.create', payload)
@@ -73,6 +85,46 @@ app.whenReady().then(async () => {
   ipcMain.handle('core:library.close', () => requestCore('library.close'))
   ipcMain.handle('core:library.info', () => requestCore('library.info'))
   ipcMain.handle('core:library.backup', () => requestCore('library.backup'))
+
+  ipcMain.handle('core:import.urls', (_e, payload: { urls: string[]; options?: Record<string, unknown> }) =>
+    requestCore('import.urls', payload)
+  )
+  ipcMain.handle('core:import.files', (_e, payload: { paths: string[] }) =>
+    requestCore('import.files', payload)
+  )
+  ipcMain.handle('core:task.list', () => requestCore('task.list'))
+  ipcMain.handle('core:task.cancel', (_e, payload: { jobId: string }) => requestCore('task.cancel', payload))
+  ipcMain.handle('core:task.retry', (_e, payload: { jobId: string }) => requestCore('task.retry', payload))
+
+  ipcMain.handle('core:document.list', (_e, options: Record<string, unknown>) =>
+    requestCore('document.list', options)
+  )
+  ipcMain.handle('core:document.read', (_e, payload: { documentId: string; versionId?: string }) =>
+    requestCore('document.read', payload)
+  )
+  ipcMain.handle('core:document.favorite', (_e, payload: { documentId: string; favorite: boolean }) =>
+    requestCore('document.favorite', payload)
+  )
+  ipcMain.handle('core:document.delete', (_e, payload: { documentId: string }) =>
+    requestCore('document.delete', payload)
+  )
+  ipcMain.handle('core:document.addTag', (_e, payload: { documentId: string; name: string }) =>
+    requestCore('document.addTag', payload)
+  )
+  ipcMain.handle('core:document.removeTag', (_e, payload: { documentId: string; tagId: string }) =>
+    requestCore('document.removeTag', payload)
+  )
+  ipcMain.handle('core:tag.list', () => requestCore('tag.list'))
+  ipcMain.handle('core:collection.list', () => requestCore('collection.list'))
+  ipcMain.handle('core:collection.add', (_e, payload: { name: string }) =>
+    requestCore('collection.add', payload)
+  )
+  ipcMain.handle('core:collection.addDocument', (_e, payload: { collectionId: string; documentId: string }) =>
+    requestCore('collection.addDocument', payload)
+  )
+  ipcMain.handle('core:collection.removeDocument', (_e, payload: { collectionId: string; documentId: string }) =>
+    requestCore('collection.removeDocument', payload)
+  )
 
   ipcMain.handle('config:recent-libraries', () => config.getRecentLibraries())
   ipcMain.handle('config:add-recent-library', (_e, path: string) => config.addRecentLibrary(path))

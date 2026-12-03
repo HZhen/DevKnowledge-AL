@@ -1,3 +1,6 @@
+import { assertPublicUrl, type CollectOptions } from './policy'
+import type { CollectResult } from './http'
+
 export interface BrowserProbeResult {
   ok: boolean
   browserInstalled: boolean
@@ -34,5 +37,26 @@ export async function probeBrowser(): Promise<BrowserProbeResult> {
     }
   } finally {
     if (browser) await browser.close().catch(() => undefined)
+  }
+}
+
+/** 浏览器渲染采集：默认用于 HTTP 正文为空或明显 JS 占位时回退。 */
+export async function collectBrowser(rawUrl: string, options: CollectOptions = {}): Promise<CollectResult> {
+  const url = await assertPublicUrl(rawUrl, options)
+  const timeoutMs = options.timeoutMs ?? 60_000
+  const { chromium } = await import('playwright')
+  const browser = await chromium.launch({ headless: true })
+  const onAbort = (): void => {
+    void browser.close().catch(() => undefined)
+  }
+  options.signal?.addEventListener('abort', onAbort)
+  try {
+    const page = await browser.newPage()
+    await page.goto(url.toString(), { waitUntil: 'domcontentloaded', timeout: timeoutMs })
+    const html = await page.content()
+    return { html, finalUrl: page.url(), contentType: 'text/html', status: 200 }
+  } finally {
+    options.signal?.removeEventListener('abort', onAbort)
+    await browser.close().catch(() => undefined)
   }
 }

@@ -1,7 +1,10 @@
 import { probeBrowser } from '../core/infrastructure/collectors/browser'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DocumentService } from '../core/application/document-service'
+import { ImportService } from '../core/application/import-service'
 import { openDatabase } from '../core/infrastructure/database/db'
 import { migrations } from '../core/infrastructure/database/migrations/001_init'
 import { MigrationRunner } from '../core/infrastructure/database/migrations/runner'
@@ -9,6 +12,51 @@ import { runDatabaseSelfTest } from '../core/infrastructure/database/self-test'
 import { LibraryService } from '../core/infrastructure/library/service'
 import { qaSamples, runQaEval } from '../core/infrastructure/search/qa-samples'
 import { tokenize } from '../core/infrastructure/search/tokenizer'
+
+const PNG_1X1 = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64'
+)
+
+function buildPdf(objects: string[]): Buffer {
+  let body = '%PDF-1.4\n'
+  const offsets: number[] = []
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(body, 'utf8'))
+    body += obj + '\n'
+  }
+  const xrefStart = Buffer.byteLength(body, 'utf8')
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  for (const offset of offsets) {
+    body += `${String(offset).padStart(10, '0')} 00000 n \n`
+  }
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`
+  return Buffer.from(body, 'utf8')
+}
+
+function emptyPagePdf(): Buffer {
+  return buildPdf([
+    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+    '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Contents 4 0 R >> endobj',
+    '4 0 obj << /Length 0 >> stream\n\nendstream endobj'
+  ])
+}
+
+function textPdf(): Buffer {
+  const stream = 'BT /F1 24 Tf 72 720 Td (Hello PDF 123) Tj ET'
+  return buildPdf([
+    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+    '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj',
+    `4 0 obj << /Length ${Buffer.byteLength(stream, 'utf8')} >> stream\n${stream}\nendstream endobj`,
+    '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj'
+  ])
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
 
 function runDbPoc(): unknown {
   const report = runDatabaseSelfTest()
@@ -144,17 +192,164 @@ async function runM1Poc(): Promise<unknown> {
   }
 }
 
+async function runM2Poc(): Promise<unknown> {
+  const base = mkdtempSync(join(tmpdir(), 'devknowledge-m2-'))
+  const results = {
+    markdown: {} as { duplicateSecond: boolean; versionCount: number; codePreserved: boolean },
+    txt: {} as { imported: boolean },
+    http: {} as { jobState: string; codePreserved: boolean; assetLocal: boolean; sample: string },
+    offline: {} as { ok: boolean },
+    pdfNoText: {} as { rejected: boolean },
+    pdfText: {} as { ok: boolean; hasText: boolean },
+    retry: {} as { jobState: string; attempts: number },
+    cancel: {} as { jobState: string }
+  }
+  let server: Server | null = null
+
+  const waitForJob = async (importer: ImportService, jobId: string, timeoutMs = 20000): Promise<{ state: string }> => {
+    const start = Date.now()
+    while (Date.now() - start < timeoutMs) {
+      const { jobs } = importer.listJobs()
+      const job = (jobs as { id: string; state: string }[]).find((j) => j.id === jobId)
+      if (job && ['succeeded', 'partial', 'failed', 'cancelled'].includes(job.state)) return job
+      await sleep(100)
+    }
+    throw new Error('job 等待超时')
+  }
+
+  try {
+    const library = new LibraryService()
+    await library.create(join(base, 'lib'))
+    const importer = new ImportService(library, { allowPrivate: true })
+    const docs = new DocumentService(library)
+    const fixtures = join(process.cwd(), 'tests', 'fixtures')
+
+    const mdPath = join(fixtures, 'sample.md')
+    const first = await importer.importFiles([mdPath])
+    const second = await importer.importFiles([mdPath])
+    const mdDoc = docs.list().find((d) => d.sourceUri === mdPath)
+    results.markdown = {
+      duplicateSecond: second[0].duplicate,
+      versionCount: mdDoc?.versions.length ?? 0,
+      codePreserved: mdDoc ? docs.read(mdDoc.id).markdown.includes('```js') : false
+    }
+
+    const txtPath = join(fixtures, 'sample.txt')
+    await importer.importFiles([txtPath])
+    results.txt = { imported: docs.list().some((d) => d.sourceUri === txtPath) }
+
+    const htmlFixture = readFileSync(join(fixtures, 'sample.html'), 'utf8')
+    server = createServer((req, res) => {
+      if (req.url === '/sample.html') {
+        res.writeHead(200, { 'content-type': 'text/html' })
+        res.end(htmlFixture)
+      } else if (req.url === '/img.png') {
+        res.writeHead(200, { 'content-type': 'image/png' })
+        res.end(PNG_1X1)
+      } else if (req.url === '/500') {
+        res.writeHead(500, { 'content-type': 'text/plain' })
+        res.end('error')
+      } else if (req.url === '/slow') {
+        setTimeout(() => {
+          res.writeHead(200, { 'content-type': 'text/html' })
+          res.end('<html><body>slow</body></html>')
+        }, 3000)
+      } else {
+        res.writeHead(404)
+        res.end('not found')
+      }
+    })
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as { port: number }).port
+
+    const jobId = await importer.importUrls([`http://127.0.0.1:${port}/sample.html`])
+    const job = await waitForJob(importer, jobId)
+    const urlDoc = docs.list().find((d) => d.sourceKind === 'url')
+    const read = urlDoc ? docs.read(urlDoc.id) : { markdown: '' }
+    const rawMd = urlDoc
+      ? readFileSync(
+          join(base, 'lib', 'content', urlDoc.id, urlDoc.currentVersionId ?? '', 'normalized.md'),
+          'utf8'
+        )
+      : ''
+    results.http = {
+      jobState: job.state,
+      codePreserved: rawMd.includes('```js') && rawMd.includes('const answer'),
+      assetLocal: rawMd.includes('../../../assets/'),
+      sample: rawMd.slice(0, 400)
+    }
+
+    library.close()
+    await library.open(join(base, 'lib'))
+    const docs2 = new DocumentService(library)
+    const read2 = urlDoc ? docs2.read(urlDoc.id) : { markdown: '' }
+    results.offline = { ok: read2.markdown.length > 0 && read2.markdown.includes('```js') }
+
+    writeFileSync(join(base, 'empty.pdf'), emptyPagePdf())
+    let needsOcr = false
+    try {
+      await importer.importFiles([join(base, 'empty.pdf')])
+    } catch (err) {
+      needsOcr = (err as { code?: string }).code === 'NEEDS_OCR'
+    }
+    results.pdfNoText = { rejected: needsOcr }
+
+    writeFileSync(join(base, 'text.pdf'), textPdf())
+    await importer.importFiles([join(base, 'text.pdf')])
+    const pdfDoc = docs.list().find((d) => d.sourceUri === join(base, 'text.pdf'))
+    results.pdfText = {
+      ok: Boolean(pdfDoc),
+      hasText: pdfDoc ? docs.read(pdfDoc.id).markdown.includes('Hello PDF 123') : false
+    }
+
+    const retryJobId = await importer.importUrls([`http://127.0.0.1:${port}/500`])
+    const retryJob = await waitForJob(importer, retryJobId)
+    const retryItem = (importer.listJobs().items as { job_id: string; attempts: number }[]).find(
+      (i) => i.job_id === retryJobId
+    )
+    results.retry = { jobState: retryJob.state, attempts: retryItem?.attempts ?? 0 }
+
+    const cancelJobId = await importer.importUrls([`http://127.0.0.1:${port}/slow`])
+    await sleep(150)
+    importer.cancelJob(cancelJobId)
+    const cancelJob = await waitForJob(importer, cancelJobId)
+    results.cancel = { jobState: cancelJob.state }
+
+    const allOk =
+      results.markdown.duplicateSecond === true &&
+      results.markdown.versionCount === 1 &&
+      results.markdown.codePreserved === true &&
+      results.txt.imported === true &&
+      results.http.jobState === 'succeeded' &&
+      results.http.codePreserved === true &&
+      results.http.assetLocal === true &&
+      results.offline.ok === true &&
+      results.pdfNoText.rejected === true &&
+      results.pdfText.ok === true &&
+      results.pdfText.hasText === true &&
+      results.retry.attempts === 3 &&
+      results.cancel.jobState === 'cancelled'
+
+    return { module: 'm2', ok: allOk, results }
+  } finally {
+    if (server) await new Promise<void>((resolve) => server!.close(() => resolve()))
+    rmSync(base, { recursive: true, force: true })
+  }
+}
+
 export async function runPoc(mode: string): Promise<unknown> {
   if (mode === 'db') return runDbPoc()
   if (mode === 'tokenizer') return runTokenizerPoc()
   if (mode === 'browser') return runBrowserPoc()
   if (mode === 'm1') return runM1Poc()
+  if (mode === 'm2') return runM2Poc()
   if (mode === 'all') {
     return {
       db: runDbPoc(),
       tokenizer: runTokenizerPoc(),
       browser: await runBrowserPoc(),
-      m1: await runM1Poc()
+      m1: await runM1Poc(),
+      m2: await runM2Poc()
     }
   }
   throw new Error(`unknown poc mode: ${mode}`)

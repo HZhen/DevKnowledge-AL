@@ -1,4 +1,6 @@
 import { runDatabaseSelfTest } from './infrastructure/database/self-test'
+import { DocumentService } from './application/document-service'
+import { ImportService } from './application/import-service'
 import { LibraryError } from './infrastructure/library/errors'
 import { LibraryService } from './infrastructure/library/service'
 
@@ -15,6 +17,8 @@ interface ParentPort {
 
 const parentPort = (process as unknown as { parentPort?: ParentPort }).parentPort
 const libraryService = new LibraryService()
+const importService = new ImportService(libraryService)
+const documentService = new DocumentService(libraryService)
 
 function reply(req: CoreRequest, ok: boolean, body: unknown): void {
   parentPort?.postMessage(
@@ -56,6 +60,69 @@ async function handle(req: CoreRequest): Promise<void> {
       break
     case 'library.backup':
       reply(req, true, await libraryService.backup())
+      break
+    case 'import.urls':
+      reply(
+        req,
+        true,
+        await importService.importUrls(
+          (payload.urls as string[]) ?? [],
+          (payload.options ?? {}) as { mode?: 'auto' | 'http' | 'browser' }
+        )
+      )
+      break
+    case 'import.files':
+      reply(req, true, await importService.importFiles((payload.paths as string[]) ?? []))
+      break
+    case 'task.list':
+      reply(req, true, importService.listJobs())
+      break
+    case 'task.cancel':
+      importService.cancelJob(String(payload.jobId))
+      reply(req, true, { cancelled: true })
+      break
+    case 'task.retry':
+      importService.retryJob(String(payload.jobId))
+      reply(req, true, { queued: true })
+      break
+    case 'document.list':
+      reply(req, true, documentService.list(payload as Record<string, unknown>))
+      break
+    case 'document.read':
+      reply(req, true, documentService.read(String(payload.documentId), payload.versionId as string | undefined))
+      break
+    case 'document.favorite':
+      documentService.favorite(String(payload.documentId), Boolean(payload.favorite))
+      reply(req, true, { ok: true })
+      break
+    case 'document.delete':
+      documentService.delete(String(payload.documentId))
+      reply(req, true, { ok: true })
+      break
+    case 'document.addTag':
+      documentService.addTag(String(payload.documentId), String(payload.name))
+      reply(req, true, { ok: true })
+      break
+    case 'document.removeTag':
+      documentService.removeTag(String(payload.documentId), String(payload.tagId))
+      reply(req, true, { ok: true })
+      break
+    case 'tag.list':
+      reply(req, true, documentService.listTags())
+      break
+    case 'collection.list':
+      reply(req, true, documentService.listCollections())
+      break
+    case 'collection.add':
+      reply(req, true, documentService.addCollection(String(payload.name)))
+      break
+    case 'collection.addDocument':
+      documentService.addToCollection(String(payload.collectionId), String(payload.documentId))
+      reply(req, true, { ok: true })
+      break
+    case 'collection.removeDocument':
+      documentService.removeFromCollection(String(payload.collectionId), String(payload.documentId))
+      reply(req, true, { ok: true })
       break
     default:
       reply(req, false, {

@@ -1,4 +1,4 @@
-import { accessSync, existsSync, mkdirSync } from 'node:fs'
+import { accessSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { constants } from 'node:fs'
 import { join } from 'node:path'
 import type Database from 'better-sqlite3'
@@ -40,6 +40,11 @@ export class LibraryService {
 
   get currentDir(): string | null {
     return this.dir
+  }
+
+  database(): Database.Database {
+    if (!this.db) throw new LibraryError('LIBRARY_NOT_OPEN', '尚未打开知识库')
+    return this.db
   }
 
   async create(dir: string, options?: { title?: string }): Promise<LibraryInfo> {
@@ -104,7 +109,36 @@ export class LibraryService {
     }
 
     this.logger.info('library opened', { dir })
+    this.recoverOrphans(dir, db)
     return this.info()
+  }
+
+  /** 启动时回收崩溃遗留的孤儿文件与 staging 临时文件，缺失/未提交内容不伪装成功。 */
+  private recoverOrphans(dir: string, db: Database.Database): void {
+    const contentRoot = join(dir, 'content')
+    if (existsSync(contentRoot)) {
+      for (const docEntry of readdirSync(contentRoot, { withFileTypes: true })) {
+        if (!docEntry.isDirectory()) continue
+        const docDir = join(contentRoot, docEntry.name)
+        for (const verEntry of readdirSync(docDir, { withFileTypes: true })) {
+          if (!verEntry.isDirectory()) continue
+          const exists = db.prepare('SELECT id FROM document_versions WHERE id = ?').get(verEntry.name)
+          if (!exists) {
+            rmSync(join(docDir, verEntry.name), { recursive: true, force: true })
+            this.logger?.info('recovered orphan version dir', { docId: docEntry.name, versionId: verEntry.name })
+          }
+        }
+        const remaining = readdirSync(docDir)
+        if (remaining.length === 0) rmSync(docDir, { recursive: true, force: true })
+      }
+    }
+
+    const stagingRoot = join(dir, 'staging')
+    if (existsSync(stagingRoot)) {
+      for (const entry of readdirSync(stagingRoot)) {
+        rmSync(join(stagingRoot, entry), { recursive: true, force: true })
+      }
+    }
   }
 
   close(): void {
