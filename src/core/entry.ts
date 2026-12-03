@@ -1,10 +1,13 @@
+import { randomUUID } from 'node:crypto'
 import { runDatabaseSelfTest } from './infrastructure/database/self-test'
+import { ChatService } from './application/chat-service'
 import { DocumentService } from './application/document-service'
 import { EmbeddingIndexService } from './application/embedding-index-service'
 import { ImportService } from './application/import-service'
 import { SearchService } from './application/search-service'
 import { LibraryError } from './infrastructure/library/errors'
 import { LibraryService } from './infrastructure/library/service'
+import { McpSocketServer } from './infrastructure/mcp/socket-server'
 import { LibraryMetaRepository } from './infrastructure/repositories/library-meta-repo'
 
 interface CoreRequest {
@@ -24,6 +27,76 @@ const importService = new ImportService(libraryService)
 const documentService = new DocumentService(libraryService)
 const embeddingIndex = new EmbeddingIndexService(() => libraryService.database())
 const searchService = new SearchService(() => libraryService.database())
+const chatService = new ChatService(() => libraryService.database())
+const chatStreams = new Map<string, AbortController>()
+const mcpServer = new McpSocketServer()
+
+function requireOpenLibrary(): void {
+  if (!libraryService.status().open) {
+    throw new LibraryError('LIBRARY_NOT_OPEN', '桌面应用未运行或知识库未打开，请先启动 DevKnowledge AI 并打开知识库')
+  }
+}
+
+mcpServer.setHandlers({
+  search_knowledge: async (payload) => {
+    requireOpenLibrary()
+    const input = payload as { query: string; mode?: 'keyword' | 'vector' | 'hybrid'; limit?: number; collectionId?: string }
+    const result = await searchService.search({
+      query: input.query,
+      mode: input.mode ?? 'hybrid',
+      limit: input.limit ?? 10,
+      collectionId: input.collectionId
+    })
+    return {
+      hits: result.hits.slice(0, 10).map((hit) => ({
+        title: hit.title,
+        snippet: hit.snippet.slice(0, 200),
+        score: hit.score,
+        documentId: hit.documentId,
+        versionId: hit.versionId,
+        chunkId: hit.chunkId,
+        sourceUri: hit.sourceUri
+      }))
+    }
+  },
+  read_document: async (payload) => {
+    requireOpenLibrary()
+    const input = payload as { documentId: string; versionId?: string; offset?: number; limit?: number }
+    const doc = documentService.read(input.documentId, input.versionId)
+    const offset = input.offset ?? 0
+    const limit = input.limit ?? 4000
+    return {
+      documentId: input.documentId,
+      versionId: doc.versionId,
+      title: doc.title,
+      sourceUri: doc.sourceUri,
+      text: doc.markdown.slice(offset, offset + limit)
+    }
+  },
+  get_chunks: async (payload) => {
+    requireOpenLibrary()
+    const input = payload as { chunkIds: number[] }
+    const ids = (input.chunkIds ?? []).slice(0, 20)
+    const db = libraryService.database()
+    const stmt = db.prepare(
+      `SELECT c.id AS chunkId, c.heading_path AS headingPath, c.content AS content,
+              v.id AS versionId, d.id AS documentId, d.title AS title
+       FROM chunks c
+       JOIN document_versions v ON v.id = c.version_id
+       JOIN documents d ON d.id = v.document_id
+       WHERE c.id = ?`
+    )
+    return ids
+      .map((id) => stmt.get(Number(id)))
+      .filter(Boolean)
+      .map((row) => ({ ...(row as object), content: (row as { content: string }).content.slice(0, 2000) }))
+  },
+  list_collections: async () => {
+    requireOpenLibrary()
+    return documentService.listCollections()
+  }
+})
+mcpServer.start()
 
 function reply(req: CoreRequest, ok: boolean, body: unknown): void {
   parentPort?.postMessage(
@@ -144,6 +217,63 @@ async function handle(req: CoreRequest): Promise<void> {
     case 'embedding.build':
       reply(req, true, await embeddingIndex.ensureActive(payload as never))
       break
+    case 'chat.conversations':
+      reply(req, true, chatService.listConversations())
+      break
+    case 'chat.messages':
+      reply(req, true, chatService.listMessages(String(payload.conversationId)))
+      break
+    case 'chat.configure': {
+      const config = payload as { kind: string; baseUrl: string; model: string }
+      new LibraryMetaRepository(libraryService.database()).set('chat_config', JSON.stringify(config))
+      reply(req, true, { ok: true })
+      break
+    }
+    case 'ai.config': {
+      const meta = new LibraryMetaRepository(libraryService.database())
+      const read = (key: string): unknown => {
+        const raw = meta.get(key)
+        return raw ? JSON.parse(raw) : null
+      }
+      reply(req, true, { chat: read('chat_config'), embedding: read('embedding_config') })
+      break
+    }
+    case 'chat.cancel': {
+      const streamId = String(payload.streamId)
+      chatStreams.get(streamId)?.abort()
+      chatStreams.delete(streamId)
+      reply(req, true, { cancelled: true })
+      break
+    }
+    case 'chat.ask': {
+      const streamId = randomUUID()
+      const controller = new AbortController()
+      chatStreams.set(streamId, controller)
+      reply(req, true, { streamId })
+      void (async () => {
+        try {
+          for await (const event of chatService.ask({
+            conversationId: payload.conversationId as string | undefined,
+            query: String(payload.query),
+            chat: payload.chat as never,
+            embedding: payload.embedding as never,
+            topK: payload.topK as number | undefined,
+            signal: controller.signal
+          })) {
+            parentPort?.postMessage({ type: 'chat.event', streamId, event })
+          }
+        } catch (err) {
+          parentPort?.postMessage({
+            type: 'chat.event',
+            streamId,
+            event: { type: 'error', message: err instanceof Error ? err.message : String(err) }
+          })
+        } finally {
+          chatStreams.delete(streamId)
+        }
+      })()
+      break
+    }
     default:
       reply(req, false, {
         code: 'INVALID_REQUEST',

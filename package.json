@@ -25,12 +25,15 @@
     "poc:m1": "electron-vite build && DEVKNOWLEDGE_POC=m1 electron .",
     "poc:m2": "electron-vite build && DEVKNOWLEDGE_POC=m2 electron .",
     "poc:m3": "electron-vite build && DEVKNOWLEDGE_POC=m3 electron .",
+    "poc:m4": "electron-vite build && DEVKNOWLEDGE_POC=m4 electron .",
+    "poc:mcp": "electron-vite build && DEVKNOWLEDGE_POC=mcp electron .",
     "poc:all": "electron-vite build && DEVKNOWLEDGE_POC=all electron .",
     "package:mac": "electron-vite build && electron-builder --mac --dir",
     "package:mac:dmg": "electron-vite build && electron-builder --mac",
     "package:win": "electron-vite build && electron-builder --win"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@mozilla/readability": "^0.6.0",
     "better-sqlite3": "^13.2.0",
     "dompurify": "^3.5.1",

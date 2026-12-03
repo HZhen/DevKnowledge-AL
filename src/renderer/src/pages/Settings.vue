@@ -9,6 +9,11 @@ const embedBaseUrl = ref('http://127.0.0.1:11434')
 const embedModel = ref('')
 const embedApiKey = ref('')
 const embedStatus = ref('')
+const chatKind = ref<'ollama' | 'openai'>('ollama')
+const chatBaseUrl = ref('http://127.0.0.1:11434')
+const chatModel = ref('')
+const chatApiKey = ref('')
+const chatStatus = ref('')
 
 onMounted(async () => {
   await loadIndexStatus()
@@ -45,6 +50,14 @@ async function loadIndexStatus(): Promise<void> {
   } catch {
     // 忽略
   }
+}
+
+async function saveChat(): Promise<void> {
+  await window.api.chat.configure({ kind: chatKind.value, baseUrl: chatBaseUrl.value, model: chatModel.value })
+  if (chatApiKey.value) {
+    await window.api.credential.set('chat.apiKey', chatApiKey.value)
+  }
+  chatStatus.value = '聊天模型配置已保存（密钥已加密存储）'
 }
 
 async function runCredentialSelfTest(): Promise<void> {
@@ -101,6 +114,21 @@ async function runCredentialSelfTest(): Promise<void> {
         <el-button @click="buildIndex()">构建索引</el-button>
       </div>
       <el-alert v-if="embedStatus" type="info" :title="embedStatus" :closable="false" class="block" />
+    </el-card>
+
+    <el-card class="block">
+      <template #header>聊天模型（问答）</template>
+      <div class="form">
+        <el-select v-model="chatKind" style="width: 160px">
+          <el-option label="Ollama 本地" value="ollama" />
+          <el-option label="OpenAI 兼容" value="openai" />
+        </el-select>
+        <el-input v-model="chatBaseUrl" placeholder="Base URL" style="width: 260px" />
+        <el-input v-model="chatModel" placeholder="模型名" style="width: 200px" />
+        <el-input v-model="chatApiKey" type="password" placeholder="API Key（云端）" style="width: 220px" show-password />
+        <el-button type="primary" @click="saveChat()">保存</el-button>
+      </div>
+      <el-alert v-if="chatStatus" type="info" :title="chatStatus" :closable="false" class="block" />
     </el-card>
   </div>
 </template>

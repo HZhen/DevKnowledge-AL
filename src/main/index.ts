@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron'
 import { join } from 'node:path'
 import { AppConfigStore, type ThemeSetting } from './config'
-import { requestCore } from './core'
+import { requestCore, setCoreEventRelay } from './core'
 import { CredentialStore } from './credentials'
 import { chooseLibraryDirectory } from './library-manager'
 import { runPoc } from './poc'
@@ -147,6 +147,36 @@ app.whenReady().then(async () => {
       return requestCore('embedding.build', { ...payload, apiKey: apiKey ?? undefined })
     }
   )
+
+  ipcMain.handle('core:chat.conversations', () => requestCore('chat.conversations'))
+  ipcMain.handle('core:chat.messages', (_e, payload: { conversationId: string }) =>
+    requestCore('chat.messages', payload)
+  )
+  ipcMain.handle('core:chat.configure', (_e, payload: { kind: string; baseUrl: string; model: string }) =>
+    requestCore('chat.configure', payload)
+  )
+  ipcMain.handle('core:ai.config', () => requestCore('ai.config'))
+  ipcMain.handle('core:chat.cancel', (_e, payload: { streamId: string }) =>
+    requestCore('chat.cancel', payload)
+  )
+  ipcMain.handle(
+    'core:chat.ask',
+    async (_e, payload: { query: string; chat?: Record<string, unknown>; embedding?: Record<string, unknown> }) => {
+      const chatKey = await credentials.get('chat.apiKey')
+      const embeddingKey = await credentials.get('embedding.apiKey')
+      const chat = payload.chat ? { ...payload.chat, apiKey: chatKey ?? undefined } : undefined
+      const embedding = payload.embedding
+        ? { ...payload.embedding, apiKey: embeddingKey ?? undefined }
+        : undefined
+      return requestCore('chat.ask', { ...payload, chat, embedding })
+    }
+  )
+
+  setCoreEventRelay((data) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send('chat:event', data)
+    }
+  })
 
   ipcMain.handle('config:recent-libraries', () => config.getRecentLibraries())
   ipcMain.handle('config:add-recent-library', (_e, path: string) => config.addRecentLibrary(path))

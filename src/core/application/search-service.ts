@@ -13,6 +13,7 @@ export interface SearchInput {
   collectionId?: string
   tagId?: string
   embedding?: EmbeddingConfig
+  vectorDistanceThreshold?: number
 }
 
 export interface SearchHit {
@@ -21,6 +22,7 @@ export interface SearchHit {
   versionId: string
   title: string
   headingPath: string
+  content: string
   snippet: string
   sourceUri: string
   score: number
@@ -113,6 +115,8 @@ export class SearchService {
     const provider = createEmbeddingProvider({ ...stored, apiKey: input.embedding?.apiKey ?? stored.apiKey })
     const vector = (await provider.embed([input.query], new AbortController().signal))[0]
     const rows = knn(db, profile.vector_table, vector, 200)
+    const threshold = input.vectorDistanceThreshold ?? 0.7
+    const nearby = rows.filter((row) => row.distance <= threshold)
     const filterSql = this.filterSql(input)
     const filterParams = this.filterParams(input)
     const allowed = new Set<number>()
@@ -123,11 +127,11 @@ export class SearchService {
        JOIN documents d ON d.id = v.document_id
        WHERE c.id = ? AND v.id = d.current_version_id AND d.deleted_at IS NULL ${filterSql}`
     )
-    for (const row of rows) {
+    for (const row of nearby) {
       const match = stmt.get(row.chunkId, ...filterParams)
       if (match) allowed.add(row.chunkId)
     }
-    return rows.map((row) => row.chunkId).filter((id) => allowed.has(id))
+    return nearby.map((row) => row.chunkId).filter((id) => allowed.has(id))
   }
 
   private resolveHit(db: Database.Database, chunkId: number, input: SearchInput): SearchHit | null {
@@ -149,6 +153,7 @@ export class SearchService {
       versionId: row.versionId,
       title: row.title,
       headingPath: row.headingPath,
+      content: row.content,
       snippet: row.content.slice(0, 300),
       sourceUri: row.sourceUri,
       score: 0

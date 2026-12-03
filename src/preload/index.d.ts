@@ -54,6 +54,17 @@ export interface DevKnowledgeApi {
     configure(config: { kind: string; baseUrl: string; model: string }): Promise<unknown>
     build(config: { kind: string; baseUrl: string; model: string }): Promise<unknown>
   }
+  chat: {
+    ask(query: string, options?: Record<string, unknown>): Promise<unknown>
+    cancel(streamId: string): Promise<unknown>
+    conversations(): Promise<unknown>
+    messages(conversationId: string): Promise<unknown>
+    onEvent(callback: (data: unknown) => void): () => void
+    configure(config: { kind: string; baseUrl: string; model: string }): Promise<unknown>
+  }
+  ai: {
+    config(): Promise<unknown>
+  }
   theme: {
     get(): Promise<'light' | 'dark' | 'system'>
     set(theme: 'light' | 'dark' | 'system'): Promise<'light' | 'dark' | 'system'>

@@ -1,9 +1,11 @@
 import { probeBrowser } from '../core/infrastructure/collectors/browser'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DocumentService } from '../core/application/document-service'
+import { ChatService } from '../core/application/chat-service'
 import { EmbeddingIndexService } from '../core/application/embedding-index-service'
 import { ImportService } from '../core/application/import-service'
 import { SearchService } from '../core/application/search-service'
@@ -12,6 +14,7 @@ import { migrations } from '../core/infrastructure/database/migrations/001_init'
 import { MigrationRunner } from '../core/infrastructure/database/migrations/runner'
 import { runDatabaseSelfTest } from '../core/infrastructure/database/self-test'
 import { LibraryService } from '../core/infrastructure/library/service'
+import { McpSocketServer } from '../core/infrastructure/mcp/socket-server'
 import { qaSamples, runQaEval } from '../core/infrastructure/search/qa-samples'
 import { tokenize } from '../core/infrastructure/search/tokenizer'
 
@@ -428,6 +431,188 @@ async function runM3Poc(): Promise<unknown> {
   }
 }
 
+async function runM4Poc(): Promise<unknown> {
+  const base = mkdtempSync(join(tmpdir(), 'devknowledge-m4-'))
+  const results = {
+    rag: {} as { start: boolean; delta: boolean; citations: number; citeInAnswer: boolean },
+    noHit: {} as { insufficient: boolean; citations: number },
+    persistence: {} as { conversations: number; messages: number; assistantCitation: boolean }
+  }
+  try {
+    const library = new LibraryService()
+    await library.create(join(base, 'lib'))
+    const importer = new ImportService(library)
+    const docPath = join(base, 'db.md')
+    writeFileSync(docPath, '# 数据库\n\nSQLite 使用 B 树存储数据。\n', 'utf8')
+    await importer.importFiles([docPath])
+
+    const index = new EmbeddingIndexService(() => library.database())
+    await index.ensureActive({ kind: 'fake', model: 'emb', baseUrl: '', dimensions: 8 })
+    const embedding = { kind: 'fake' as const, model: 'emb', baseUrl: '', dimensions: 8 }
+    const chat = { kind: 'fake' as const, model: 'chat', baseUrl: '' }
+    const chatService = new ChatService(() => library.database())
+
+    const events: unknown[] = []
+    for await (const event of chatService.ask({
+      query: 'SQLite 存储',
+      chat,
+      embedding,
+      signal: new AbortController().signal
+    })) {
+      events.push(event)
+    }
+    const start = events.find((event) => (event as { type: string }).type === 'start') as {
+      conversationId: string
+    }
+    const done = events.find((event) => (event as { type: string }).type === 'done') as {
+      citations: unknown[]
+      answer: string
+    }
+    const hasStart = Boolean(start)
+    const delta = events.some((event) => (event as { type: string }).type === 'delta')
+    results.rag = {
+      start: hasStart,
+      delta,
+      citations: done.citations.length,
+      citeInAnswer: done.answer.includes('[1]')
+    }
+
+    const events2: unknown[] = []
+    for await (const event of chatService.ask({
+      query: 'quantumxyz不存在',
+      chat,
+      embedding,
+      signal: new AbortController().signal
+    })) {
+      events2.push(event)
+    }
+    const done2 = events2.find((event) => (event as { type: string }).type === 'done') as {
+      insufficient: boolean
+      citations: unknown[]
+    }
+    results.noHit = { insufficient: done2.insufficient, citations: done2.citations.length }
+
+    const conversations = chatService.listConversations()
+    const messages = start.conversationId ? chatService.listMessages(start.conversationId) : []
+    results.persistence = {
+      conversations: conversations.length,
+      messages: messages.length,
+      assistantCitation: messages.some((m) => m.role === 'assistant' && m.citations.length > 0)
+    }
+
+    const allOk =
+      results.rag.start &&
+      results.rag.delta &&
+      results.rag.citations > 0 &&
+      results.rag.citeInAnswer &&
+      results.noHit.insufficient &&
+      results.noHit.citations === 0 &&
+      results.persistence.conversations >= 1 &&
+      results.persistence.messages >= 2 &&
+      results.persistence.assistantCitation
+
+    return { module: 'm4', ok: allOk, results }
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+}
+
+async function runMcpPoc(): Promise<unknown> {
+  const base = mkdtempSync(join(tmpdir(), 'devknowledge-mcp-'))
+  const results = { tools: 0, search: false, errorClear: false }
+  let mcp: McpSocketServer | null = null
+  let child: ReturnType<typeof spawn> | null = null
+  try {
+    const library = new LibraryService()
+    await library.create(join(base, 'lib'))
+    const importer = new ImportService(library)
+    const docPath = join(base, 'mcp.md')
+    writeFileSync(docPath, '# MCP 检索\n\n这是只读检索工具的内容。\n', 'utf8')
+    await importer.importFiles([docPath])
+    const search = new SearchService(() => library.database())
+    const documents = new DocumentService(library)
+
+    mcp = new McpSocketServer()
+    mcp.setHandlers({
+      search_knowledge: async (payload) => {
+        const input = payload as { query: string; mode?: 'keyword' | 'vector' | 'hybrid'; limit?: number }
+        const result = await search.search({ query: input.query, mode: input.mode ?? 'hybrid', limit: input.limit ?? 10 })
+        return {
+          hits: result.hits.slice(0, 10).map((hit) => ({
+            title: hit.title,
+            snippet: hit.snippet,
+            documentId: hit.documentId,
+            versionId: hit.versionId,
+            chunkId: hit.chunkId,
+            sourceUri: hit.sourceUri
+          }))
+        }
+      },
+      list_collections: async () => documents.listCollections()
+    })
+    mcp.start()
+
+    child = spawn('./node_modules/.bin/tsx', ['src/mcp/bridge.ts'], {
+      cwd: process.cwd(),
+      stdio: ['pipe', 'pipe', 'pipe']
+    })
+    const pending = new Map<string, (message: unknown) => void>()
+    let buffer = ''
+    child.stdout?.on('data', (chunk) => {
+      buffer += chunk.toString('utf8')
+      let index = buffer.indexOf('\n')
+      while (index >= 0) {
+        const line = buffer.slice(0, index).trim()
+        buffer = buffer.slice(index + 1)
+        if (line) {
+          try {
+            const message = JSON.parse(line) as { id?: number; result?: unknown }
+            if (message.id != null) pending.get(String(message.id))?.(message)
+          } catch {
+            // 忽略
+          }
+        }
+        index = buffer.indexOf('\n')
+      }
+    })
+    const rpc = (method: string, params: unknown, id: number): Promise<unknown> =>
+      new Promise((resolve) => {
+        pending.set(String(id), resolve)
+        child?.stdin?.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+      })
+
+    await rpc(
+      'initialize',
+      { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'poc', version: '1' } },
+      1
+    )
+    child.stdin?.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
+    const list = (await rpc('tools/list', {}, 2)) as { result?: { tools?: unknown[] } }
+    results.tools = list.result?.tools?.length ?? 0
+
+    const call = (await rpc('tools/call', { name: 'search_knowledge', arguments: { query: '检索' } }, 3)) as {
+      result?: { content?: { text?: string }[] }
+    }
+    const callText = call.result?.content?.[0]?.text ?? ''
+    results.search = callText.includes('documentId')
+
+    mcp.stop()
+    mcp = null
+    const call2 = (await rpc('tools/call', { name: 'search_knowledge', arguments: { query: 'x' } }, 4)) as {
+      result?: { content?: { text?: string }[]; isError?: boolean }
+    }
+    const errorText = call2.result?.content?.[0]?.text ?? ''
+    results.errorClear = call2.result?.isError === true && errorText.includes('桌面应用未运行')
+
+    const ok = results.tools === 4 && results.search && results.errorClear
+    return { module: 'mcp', ok, results }
+  } finally {
+    mcp?.stop()
+    child?.kill()
+    rmSync(base, { recursive: true, force: true })
+  }
+}
+
 export async function runPoc(mode: string): Promise<unknown> {
   if (mode === 'db') return runDbPoc()
   if (mode === 'tokenizer') return runTokenizerPoc()
@@ -435,6 +620,8 @@ export async function runPoc(mode: string): Promise<unknown> {
   if (mode === 'm1') return runM1Poc()
   if (mode === 'm2') return runM2Poc()
   if (mode === 'm3') return runM3Poc()
+  if (mode === 'm4') return runM4Poc()
+  if (mode === 'mcp') return runMcpPoc()
   if (mode === 'all') {
     return {
       db: runDbPoc(),
@@ -442,7 +629,9 @@ export async function runPoc(mode: string): Promise<unknown> {
       browser: await runBrowserPoc(),
       m1: await runM1Poc(),
       m2: await runM2Poc(),
-      m3: await runM3Poc()
+      m3: await runM3Poc(),
+      m4: await runM4Poc(),
+      mcp: await runMcpPoc()
     }
   }
   throw new Error(`unknown poc mode: ${mode}`)

@@ -10,6 +10,11 @@ interface Pending {
 }
 
 const pending = new Map<string, Pending>()
+let eventRelay: ((data: unknown) => void) | null = null
+
+export function setCoreEventRelay(relay: (data: unknown) => void): void {
+  eventRelay = relay
+}
 
 function ensureCore(): UtilityProcess {
   if (child) return child
@@ -20,10 +25,15 @@ function ensureCore(): UtilityProcess {
 
   process_.on('message', (msg: unknown) => {
     const m = (msg ?? {}) as {
+      type?: string
       requestId?: string
       ok?: boolean
       data?: unknown
       error?: { code: string; message: string }
+    }
+    if (m.type === 'chat.event') {
+      eventRelay?.(m)
+      return
     }
     const requestId = m.requestId ?? ''
     const p = pending.get(requestId)

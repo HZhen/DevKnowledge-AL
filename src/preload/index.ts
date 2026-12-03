@@ -73,6 +73,25 @@ const api = {
     build: (config: { kind: string; baseUrl: string; model: string }): Promise<unknown> =>
       ipcRenderer.invoke('core:embedding.build', config)
   },
+  chat: {
+    ask: (query: string, options: Record<string, unknown> = {}): Promise<unknown> =>
+      ipcRenderer.invoke('core:chat.ask', { query, ...options }),
+    cancel: (streamId: string): Promise<unknown> =>
+      ipcRenderer.invoke('core:chat.cancel', { streamId }),
+    conversations: (): Promise<unknown> => ipcRenderer.invoke('core:chat.conversations'),
+    messages: (conversationId: string): Promise<unknown> =>
+      ipcRenderer.invoke('core:chat.messages', { conversationId }),
+    onEvent: (callback: (data: unknown) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, data: unknown): void => callback(data)
+      ipcRenderer.on('chat:event', listener)
+      return () => ipcRenderer.removeListener('chat:event', listener)
+    },
+    configure: (config: { kind: string; baseUrl: string; model: string }): Promise<unknown> =>
+      ipcRenderer.invoke('core:chat.configure', config)
+  },
+  ai: {
+    config: (): Promise<unknown> => ipcRenderer.invoke('core:ai.config')
+  },
   theme: {
     get: (): Promise<'light' | 'dark' | 'system'> => ipcRenderer.invoke('config:get-theme'),
     set: (theme: 'light' | 'dark' | 'system'): Promise<'light' | 'dark' | 'system'> =>
