@@ -1,5 +1,6 @@
 appId: dev.devknowledge.ai
 productName: DevKnowledge AI
+publish: null
 directories:
   output: dist
 files:
