@@ -171,7 +171,11 @@ async function handle(req: CoreRequest): Promise<void> {
       reply(req, true, await importService.importFiles((payload.paths as string[]) ?? []))
       break
     case 'task.list':
-      reply(req, true, importService.listJobs())
+      if (!libraryService.status().open) {
+        reply(req, true, { jobs: [], items: [] })
+      } else {
+        reply(req, true, importService.listJobs())
+      }
       break
     case 'task.cancel':
       importService.cancelJob(String(payload.jobId))
@@ -221,10 +225,14 @@ async function handle(req: CoreRequest): Promise<void> {
       reply(req, true, { ok: true })
       break
     case 'search.search':
-      reply(req, true, await searchService.search(payload as never))
+      if (!libraryService.status().open) {
+        reply(req, true, { hits: [], degraded: false, mode: (payload as { mode?: string }).mode ?? 'keyword' })
+      } else {
+        reply(req, true, await searchService.search(payload as never))
+      }
       break
     case 'search.indexStatus':
-      reply(req, true, searchService.indexStatus())
+      reply(req, true, libraryService.status().open ? searchService.indexStatus() : { activeProfileId: null, profiles: [] })
       break
     case 'embedding.configure': {
       const config = payload as { kind: string; baseUrl: string; model: string }
@@ -236,10 +244,10 @@ async function handle(req: CoreRequest): Promise<void> {
       reply(req, true, await embeddingIndex.ensureActive(payload as never))
       break
     case 'chat.conversations':
-      reply(req, true, chatService.listConversations())
+      reply(req, true, libraryService.status().open ? chatService.listConversations() : [])
       break
     case 'chat.messages':
-      reply(req, true, chatService.listMessages(String(payload.conversationId)))
+      reply(req, true, libraryService.status().open ? chatService.listMessages(String(payload.conversationId)) : [])
       break
     case 'chat.configure': {
       const config = payload as { kind: string; baseUrl: string; model: string }
@@ -248,12 +256,16 @@ async function handle(req: CoreRequest): Promise<void> {
       break
     }
     case 'ai.config': {
-      const meta = new LibraryMetaRepository(libraryService.database())
-      const read = (key: string): unknown => {
-        const raw = meta.get(key)
-        return raw ? JSON.parse(raw) : null
+      if (!libraryService.status().open) {
+        reply(req, true, { chat: null, embedding: null })
+      } else {
+        const meta = new LibraryMetaRepository(libraryService.database())
+        const read = (key: string): unknown => {
+          const raw = meta.get(key)
+          return raw ? JSON.parse(raw) : null
+        }
+        reply(req, true, { chat: read('chat_config'), embedding: read('embedding_config') })
       }
-      reply(req, true, { chat: read('chat_config'), embedding: read('embedding_config') })
       break
     }
     case 'chat.cancel': {

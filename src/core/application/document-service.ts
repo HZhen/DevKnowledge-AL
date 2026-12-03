@@ -28,6 +28,7 @@ export class DocumentService {
     tagId?: string
     collectionId?: string
   } = {}): DocumentView[] {
+    if (!this.library.status().open) return []
     const db = this.library.database()
     const documentRepo = new DocumentRepository(db)
     const tagRepo = new TagRepository(db)
@@ -91,6 +92,7 @@ export class DocumentService {
   }
 
   listTags(): { id: string; name: string }[] {
+    if (!this.library.status().open) return []
     return new TagRepository(this.library.database()).list()
   }
 
@@ -99,6 +101,7 @@ export class DocumentService {
   }
 
   listCollections(): { id: string; name: string }[] {
+    if (!this.library.status().open) return []
     return new CollectionRepository(this.library.database()).list()
   }
 

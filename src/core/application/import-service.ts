@@ -71,6 +71,7 @@ export class ImportService {
   }
 
   listJobs(): { jobs: unknown[]; items: TaskItemRow[] } {
+    if (!this.library.status().open) return { jobs: [], items: [] }
     return this.queue.list()
   }
 

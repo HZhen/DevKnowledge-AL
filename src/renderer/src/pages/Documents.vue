@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useDocumentsStore, type DocItem } from '../stores/documents'
+import { useLibraryStore } from '../stores/library'
 
 const docStore = useDocumentsStore()
+const libraryStore = useLibraryStore()
+const libraryOpen = computed(() => libraryStore.isOpen)
 const { items, tags, collections, query, favoriteOnly, loading, error, importText } =
   storeToRefs(docStore)
 
@@ -103,7 +106,11 @@ async function removeDocument(item: DocItem): Promise<void> {
 
     <el-alert v-if="error" type="error" :title="error" :closable="false" class="block" />
 
-    <el-empty v-if="!loading && items.length === 0" description="暂无文档，先导入 URL 或文件" />
+    <el-empty
+      v-if="!libraryOpen"
+      description="尚未打开知识库，请先到「知识库」页创建或打开"
+    />
+    <el-empty v-else-if="!loading && items.length === 0" description="暂无文档，先导入 URL 或文件" />
 
     <el-card v-for="item in items" :key="item.id" class="block">
       <div class="doc-head">
