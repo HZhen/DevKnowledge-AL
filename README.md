@@ -58,9 +58,11 @@ bridge 通过 Core 的本地 socket + 随机会话凭证访问正在运行且已
 
 ## 已验证平台
 
-- macOS arm64：本地开发机已验证（类型检查、13 项单测、M1–M5 与 MCP 端到端 PoC、打包产物 PoC 与窗口冒烟）。
-- macOS x64 / Windows x64：本机无环境未验证；CI 矩阵见 `.github/workflows/ci.yml`
-  （macos-13 x64、macos-14 arm64、windows-latest x64）。
+- macOS arm64：本地开发机已验证（类型检查、13 项单测、M1–M5 与 MCP 端到端 PoC、打包产物 PoC 与窗口冒烟）；
+  CI 用 `macos-15`（arm64）回归。
+- Windows x64：由 CI 的 `windows-latest`（x64）验证。
+- macOS x64：GitHub 已于 2026-11-02 下线全部 Intel macOS 托管 runner（macos-13 更早下线），
+  无托管环境可验证，需自建 Intel Mac runner 后自行跑 CI 矩阵。
 
 ## 已知限制
 
