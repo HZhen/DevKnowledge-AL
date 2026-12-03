@@ -1,19 +1,34 @@
 <script setup lang="ts">
-import { useAppStore } from './stores/app'
+import { onMounted } from 'vue'
+import { useRoute } from 'vue-router'
+import { useLibraryStore } from './stores/library'
+import { useSettingsStore } from './stores/settings'
 
-const store = useAppStore()
+const route = useRoute()
+const library = useLibraryStore()
+const settings = useSettingsStore()
+const platform = window.api.platform
+
+onMounted(() => {
+  void settings.init()
+})
 </script>
 
 <template>
   <el-container class="shell">
     <el-aside width="220px" class="aside">
       <div class="brand">DevKnowledge AI</div>
-      <el-menu :default-active="'/'">
+      <el-menu :default-active="route.path">
         <el-menu-item index="/">
-          <span>首页 / 状态</span>
+          <span>知识库</span>
+        </el-menu-item>
+        <el-menu-item index="/settings">
+          <span>设置</span>
         </el-menu-item>
       </el-menu>
-      <div class="aside-footer">M0 骨架 · 平台：{{ store.platform }}</div>
+      <div class="aside-footer">
+        M1 · {{ library.isOpen ? '已打开知识库' : '未打开知识库' }} · {{ platform }}
+      </div>
     </el-aside>
     <el-main class="main">
       <router-view />

@@ -22,6 +22,7 @@
     "poc:db": "electron-vite build && DEVKNOWLEDGE_POC=db electron .",
     "poc:tokenizer": "electron-vite build && DEVKNOWLEDGE_POC=tokenizer electron .",
     "poc:browser": "electron-vite build && DEVKNOWLEDGE_POC=browser electron .",
+    "poc:m1": "electron-vite build && DEVKNOWLEDGE_POC=m1 electron .",
     "poc:all": "electron-vite build && DEVKNOWLEDGE_POC=all electron .",
     "package:mac": "electron-vite build && electron-builder --mac --dir",
     "package:mac:dmg": "electron-vite build && electron-builder --mac",
