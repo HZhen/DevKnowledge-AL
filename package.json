@@ -27,8 +27,10 @@
     "poc:m3": "electron-vite build && DEVKNOWLEDGE_POC=m3 electron .",
     "poc:m4": "electron-vite build && DEVKNOWLEDGE_POC=m4 electron .",
     "poc:mcp": "electron-vite build && DEVKNOWLEDGE_POC=mcp electron .",
+    "poc:m5": "electron-vite build && DEVKNOWLEDGE_POC=m5 electron .",
     "poc:all": "electron-vite build && DEVKNOWLEDGE_POC=all electron .",
     "package:mac": "electron-vite build && electron-builder --mac --dir",
+    "package:mac:unsigned": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-vite build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --dir",
     "package:mac:dmg": "electron-vite build && electron-builder --mac",
     "package:win": "electron-vite build && electron-builder --win"
   },

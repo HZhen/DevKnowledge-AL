@@ -85,6 +85,15 @@ app.whenReady().then(async () => {
   ipcMain.handle('core:library.close', () => requestCore('library.close'))
   ipcMain.handle('core:library.info', () => requestCore('library.info'))
   ipcMain.handle('core:library.backup', () => requestCore('library.backup'))
+  ipcMain.handle('core:backup.list', () => requestCore('backup.list'))
+  ipcMain.handle('core:backup.create', () => requestCore('backup.create'))
+  ipcMain.handle('core:backup.restore', (_e, payload: { backupId: string }) =>
+    requestCore('backup.restore', payload)
+  )
+  ipcMain.handle('core:library.migrate', (_e, payload: { targetPath: string }) =>
+    requestCore('library.migrate', payload)
+  )
+  ipcMain.handle('core:library.audit', () => requestCore('library.audit'))
 
   ipcMain.handle('core:import.urls', (_e, payload: { urls: string[]; options?: Record<string, unknown> }) =>
     requestCore('import.urls', payload)

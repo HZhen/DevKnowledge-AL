@@ -18,6 +18,17 @@ const api = {
     addRecent: (path: string): Promise<string[]> =>
       ipcRenderer.invoke('config:add-recent-library', path)
   },
+  backup: {
+    list: (): Promise<unknown> => ipcRenderer.invoke('core:backup.list'),
+    create: (): Promise<unknown> => ipcRenderer.invoke('core:backup.create'),
+    restore: (backupId: string): Promise<unknown> =>
+      ipcRenderer.invoke('core:backup.restore', { backupId })
+  },
+  maintenance: {
+    migrate: (targetPath: string): Promise<unknown> =>
+      ipcRenderer.invoke('core:library.migrate', { targetPath }),
+    audit: (): Promise<unknown> => ipcRenderer.invoke('core:library.audit')
+  },
   credential: {
     availability: (): Promise<'encrypted' | 'session-only'> =>
       ipcRenderer.invoke('credential:availability'),

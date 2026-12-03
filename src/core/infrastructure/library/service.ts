@@ -1,4 +1,4 @@
-import { accessSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { accessSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { constants } from 'node:fs'
 import { join } from 'node:path'
 import type Database from 'better-sqlite3'
@@ -113,8 +113,43 @@ export class LibraryService {
     return this.info()
   }
 
+  /** 目录迁移：关闭连接→复制并校验→打开目标验证。原目录保留。 */
+  async migrateTo(target: string): Promise<LibraryInfo> {
+    const source = this.dir
+    if (!source) throw new LibraryError('LIBRARY_NOT_OPEN', '尚未打开知识库')
+    if (existsSync(target) && readdirSync(target).length > 0) {
+      throw new LibraryError('LIBRARY_EXISTS', `目标目录非空：${target}`)
+    }
+    const sourceMeta = readLibraryMeta(source)
+    this.close()
+
+    mkdirSync(target, { recursive: true })
+    cpSync(join(source, 'library.json'), join(target, 'library.json'))
+    for (const sub of ['content', 'assets']) {
+      const from = join(source, sub)
+      if (existsSync(from)) cpSync(from, join(target, sub), { recursive: true })
+    }
+    for (const file of ['knowledge.sqlite', 'knowledge.sqlite-wal', 'knowledge.sqlite-shm']) {
+      const from = join(source, file)
+      if (existsSync(from)) cpSync(from, join(target, file))
+    }
+
+    const targetMeta = readLibraryMeta(target)
+    if (targetMeta.libraryId !== sourceMeta.libraryId) {
+      throw new LibraryError('INVALID_LIBRARY', '迁移校验失败：目标库 ID 与源库不一致')
+    }
+    return this.open(target)
+  }
+
+  /** 审计并回收孤儿文件，返回清理报告。 */
+  audit(): { orphanVersions: string[]; cleanedStaging: number } {
+    if (!this.db || !this.dir) throw new LibraryError('LIBRARY_NOT_OPEN', '尚未打开知识库')
+    return this.recoverOrphans(this.dir, this.db)
+  }
+
   /** 启动时回收崩溃遗留的孤儿文件与 staging 临时文件，缺失/未提交内容不伪装成功。 */
-  private recoverOrphans(dir: string, db: Database.Database): void {
+  private recoverOrphans(dir: string, db: Database.Database): { orphanVersions: string[]; cleanedStaging: number } {
+    const orphanVersions: string[] = []
     const contentRoot = join(dir, 'content')
     if (existsSync(contentRoot)) {
       for (const docEntry of readdirSync(contentRoot, { withFileTypes: true })) {
@@ -125,6 +160,7 @@ export class LibraryService {
           const exists = db.prepare('SELECT id FROM document_versions WHERE id = ?').get(verEntry.name)
           if (!exists) {
             rmSync(join(docDir, verEntry.name), { recursive: true, force: true })
+            orphanVersions.push(`${docEntry.name}/${verEntry.name}`)
             this.logger?.info('recovered orphan version dir', { docId: docEntry.name, versionId: verEntry.name })
           }
         }
@@ -134,11 +170,14 @@ export class LibraryService {
     }
 
     const stagingRoot = join(dir, 'staging')
+    let cleanedStaging = 0
     if (existsSync(stagingRoot)) {
       for (const entry of readdirSync(stagingRoot)) {
         rmSync(join(stagingRoot, entry), { recursive: true, force: true })
+        cleanedStaging += 1
       }
     }
+    return { orphanVersions, cleanedStaging }
   }
 
   close(): void {

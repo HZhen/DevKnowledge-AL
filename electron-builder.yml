@@ -17,10 +17,14 @@ mac:
     - dir
   category: public.app-category.productivity
   artifactName: ${productName}-${version}-${arch}.${ext}
+  # 签名/公证：提供 CSC_LINK / CSC_KEY_PASSWORD 与 notarize 配置后启用。
+  # 未提供身份时按未签名内部包构建（当前状态，见 README）。
+  identity: null
 win:
   target:
     - nsis
   artifactName: ${productName}-${version}-${arch}.${ext}
+  # Windows 签名：配置 CSC_LINK / CSC_KEY_PASSWORD（证书）后自动签名；当前未签名。
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true

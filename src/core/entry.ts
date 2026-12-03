@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { runDatabaseSelfTest } from './infrastructure/database/self-test'
 import { ChatService } from './application/chat-service'
+import { BackupService } from './application/backup-service'
 import { DocumentService } from './application/document-service'
 import { EmbeddingIndexService } from './application/embedding-index-service'
 import { ImportService } from './application/import-service'
@@ -28,6 +29,7 @@ const documentService = new DocumentService(libraryService)
 const embeddingIndex = new EmbeddingIndexService(() => libraryService.database())
 const searchService = new SearchService(() => libraryService.database())
 const chatService = new ChatService(() => libraryService.database())
+const backupService = new BackupService(libraryService)
 const chatStreams = new Map<string, AbortController>()
 const mcpServer = new McpSocketServer()
 
@@ -138,6 +140,22 @@ async function handle(req: CoreRequest): Promise<void> {
       break
     case 'library.backup':
       reply(req, true, await libraryService.backup())
+      break
+    case 'backup.list':
+      reply(req, true, backupService.list())
+      break
+    case 'backup.create':
+      reply(req, true, await backupService.create())
+      break
+    case 'backup.restore':
+      await backupService.restore(String(payload.backupId))
+      reply(req, true, { ok: true })
+      break
+    case 'library.migrate':
+      reply(req, true, await libraryService.migrateTo(String(payload.targetPath)))
+      break
+    case 'library.audit':
+      reply(req, true, libraryService.audit())
       break
     case 'import.urls':
       reply(

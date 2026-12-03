@@ -13,6 +13,15 @@ export interface DevKnowledgeApi {
     recent(): Promise<string[]>
     addRecent(path: string): Promise<string[]>
   }
+  backup: {
+    list(): Promise<unknown>
+    create(): Promise<unknown>
+    restore(backupId: string): Promise<unknown>
+  }
+  maintenance: {
+    migrate(targetPath: string): Promise<unknown>
+    audit(): Promise<unknown>
+  }
   credential: {
     availability(): Promise<'encrypted' | 'session-only'>
     has(key: string): Promise<boolean>

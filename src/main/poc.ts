@@ -1,11 +1,12 @@
 import { probeBrowser } from '../core/infrastructure/collectors/browser'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DocumentService } from '../core/application/document-service'
 import { ChatService } from '../core/application/chat-service'
+import { BackupService } from '../core/application/backup-service'
 import { EmbeddingIndexService } from '../core/application/embedding-index-service'
 import { ImportService } from '../core/application/import-service'
 import { SearchService } from '../core/application/search-service'
@@ -613,6 +614,91 @@ async function runMcpPoc(): Promise<unknown> {
   }
 }
 
+async function runM5Poc(): Promise<unknown> {
+  const base = mkdtempSync(join(tmpdir(), 'devknowledge-m5-'))
+  const results = {
+    backupRestore: {} as { restored: boolean },
+    migrate: {} as { pathChanged: boolean; countKept: boolean },
+    audit: {} as { orphans: number },
+    recall: {} as { keyword: number; hybrid: number }
+  }
+  try {
+    const library = new LibraryService()
+    await library.create(join(base, 'lib'))
+    const importer = new ImportService(library)
+    const documents = new DocumentService(library)
+    const backupService = new BackupService(library)
+
+    const seed = join(base, 'seed.md')
+    writeFileSync(seed, '# 备份种子\n\n用于验证备份恢复。\n', 'utf8')
+    await importer.importFiles([seed])
+
+    const backupId = (await backupService.create()).split('/').pop() ?? ''
+    documents.delete(documents.list()[0].id)
+    const afterDelete = documents.list().length
+    await backupService.restore(backupId)
+    results.backupRestore = { restored: afterDelete === 0 && documents.list().length === 1 }
+
+    const target = join(base, 'lib2')
+    await library.migrateTo(target)
+    const info = library.info()
+    results.migrate = { pathChanged: info.path === target, countKept: info.counts.documents === 1 }
+
+    const orphanDir = join(target, 'content', 'orphandoc', 'orphanver')
+    mkdirSync(orphanDir, { recursive: true })
+    writeFileSync(join(orphanDir, 'normalized.md'), 'orphan', 'utf8')
+    const audit = library.audit()
+    results.audit = { orphans: audit.orphanVersions.length }
+
+    const search = new SearchService(() => library.database())
+    const index = new EmbeddingIndexService(() => library.database())
+    const qaDir = join(base, 'qa')
+    mkdirSync(qaDir, { recursive: true })
+    for (const sample of qaSamples) {
+      const path = join(qaDir, `${sample.id}.md`)
+      writeFileSync(path, `# ${sample.title}\n\n${sample.body}\n`, 'utf8')
+      await importer.importFiles([path])
+    }
+    const positives = qaSamples.filter((sample) => sample.expectHit)
+    const expectedIds = new Map<number, string>()
+    for (const sample of positives) {
+      const doc = documents.list().find((d) => d.sourceUri === join(qaDir, `${sample.id}.md`))
+      if (doc) expectedIds.set(sample.id, doc.id)
+    }
+
+    const recallFor = async (mode: 'keyword' | 'hybrid'): Promise<number> => {
+      let hits = 0
+      for (const sample of positives) {
+        const expectedId = expectedIds.get(sample.id)
+        if (!expectedId) continue
+        const result = await search.search({
+          query: sample.query,
+          mode,
+          limit: 10,
+          embedding: mode === 'hybrid' ? { kind: 'fake', model: 'emb', baseUrl: '', dimensions: 8 } : undefined
+        })
+        if (result.hits.some((hit) => hit.documentId === expectedId)) hits += 1
+      }
+      return hits / expectedIds.size
+    }
+    results.recall = {
+      keyword: Number((await recallFor('keyword')).toFixed(2)),
+      hybrid: Number((await recallFor('hybrid')).toFixed(2))
+    }
+
+    const ok =
+      results.backupRestore.restored &&
+      results.migrate.pathChanged &&
+      results.migrate.countKept &&
+      results.audit.orphans >= 1 &&
+      results.recall.keyword > 0 &&
+      results.recall.hybrid > 0
+    return { module: 'm5', ok, results }
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+}
+
 export async function runPoc(mode: string): Promise<unknown> {
   if (mode === 'db') return runDbPoc()
   if (mode === 'tokenizer') return runTokenizerPoc()
@@ -622,6 +708,7 @@ export async function runPoc(mode: string): Promise<unknown> {
   if (mode === 'm3') return runM3Poc()
   if (mode === 'm4') return runM4Poc()
   if (mode === 'mcp') return runMcpPoc()
+  if (mode === 'm5') return runM5Poc()
   if (mode === 'all') {
     return {
       db: runDbPoc(),
@@ -631,7 +718,8 @@ export async function runPoc(mode: string): Promise<unknown> {
       m2: await runM2Poc(),
       m3: await runM3Poc(),
       m4: await runM4Poc(),
-      mcp: await runMcpPoc()
+      mcp: await runMcpPoc(),
+      m5: await runM5Poc()
     }
   }
   throw new Error(`unknown poc mode: ${mode}`)
