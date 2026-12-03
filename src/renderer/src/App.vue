@@ -18,7 +18,7 @@ onMounted(() => {
   <el-container class="shell">
     <el-aside width="220px" class="aside">
       <div class="brand">DevKnowledge AI</div>
-      <el-menu :default-active="route.path">
+      <el-menu router :default-active="route.path">
         <el-menu-item index="/">
           <span>知识库</span>
         </el-menu-item>
