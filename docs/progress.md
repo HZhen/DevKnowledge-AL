@@ -28,10 +28,16 @@
 其他：`npm run typecheck` 通过；`npm test` 通过（13/13）；`npm run package:mac` 通过；
 打包产物正常模式窗口冒烟存活且无错误日志。
 
+## CI 结果（2026-12-03）
+
+- GitHub Actions run 47076749446：success。`macos-15`（arm64）与 `windows-latest`（x64）
+  均通过 npm ci / typecheck / test / rebuild / poc:db / 打包。
+- 修复项：poc 脚本跨平台（--poc 参数）、关闭 electron-builder 发布。
+
 ## 未验证 / 已知限制
 
-- CI：macos-15（arm64）与 windows-latest（x64）见 .github/workflows/ci.yml；macOS x64 无 GitHub 托管 runner
-  （macos-14 于 2026-11-02 下线、macos-13 更早下线），需自建 Intel Mac 验证。
+- macOS x64：GitHub 已无 Intel macOS 托管 runner（macos-14 于 2026-11-02 下线、macos-13 更早下线），
+  需自建 Intel Mac runner 验证。
 - 应用图标与 macOS/Windows 签名、公证未配置；当前为未签名内部包。
 - 真实 Ollama/OpenAI 集成验收未做（本机无服务）。
 - MCP bridge 生产态打包与 Windows named pipe 未完成。
