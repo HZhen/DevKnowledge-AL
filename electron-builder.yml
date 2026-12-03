@@ -1,0 +1,27 @@
+appId: dev.devknowledge.ai
+productName: DevKnowledge AI
+directories:
+  output: dist
+files:
+  - out/**
+  - resources/**
+  - package.json
+asarUnpack:
+  - node_modules/better-sqlite3/**
+  - node_modules/sqlite-vec/**
+  - node_modules/sqlite-vec-*/**
+  - node_modules/segmentit/**
+mac:
+  target:
+    - dmg
+    - dir
+  category: public.app-category.productivity
+  artifactName: ${productName}-${version}-${arch}.${ext}
+win:
+  target:
+    - nsis
+  artifactName: ${productName}-${version}-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+npmRebuild: true
