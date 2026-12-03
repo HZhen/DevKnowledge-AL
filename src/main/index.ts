@@ -8,6 +8,13 @@ import { runPoc } from './poc'
 
 const isMac = process.platform === 'darwin'
 
+function pocModeFromArgv(): string | undefined {
+  const index = process.argv.findIndex((arg) => arg === '--poc')
+  if (index >= 0 && process.argv[index + 1]) return process.argv[index + 1]
+  const equals = process.argv.find((arg) => arg.startsWith('--poc='))
+  return equals?.slice('--poc='.length)
+}
+
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1200,
@@ -38,7 +45,7 @@ function createWindow(): BrowserWindow {
 }
 
 app.whenReady().then(async () => {
-  const pocMode = process.env['DEVKNOWLEDGE_POC']
+  const pocMode = process.env['DEVKNOWLEDGE_POC'] ?? pocModeFromArgv()
   if (pocMode) {
     try {
       const result = await runPoc(pocMode)

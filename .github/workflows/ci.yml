@@ -27,9 +27,6 @@ jobs:
       - run: npm test
       - run: npm run rebuild
       - run: npm run poc:db
-        shell: bash
-        env:
-          DEVKNOWLEDGE_POC: db
       - run: npm run package:mac
         if: runner.os == 'macOS'
       - run: npm run package:win
