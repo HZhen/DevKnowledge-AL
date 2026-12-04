@@ -48,3 +48,9 @@
 - 在 macOS x64 / Windows x64 跑 CI 矩阵并回填验证结果。
 - 有真实 Ollama/OpenAI 环境后做聊天与 embedding 集成验收。
 - 配置签名/公证与图标；打包 MCP bridge 可执行文件并输出各客户端配置。
+
+## 新建 Markdown 文档（2026-12-03）
+
+- 文档页新增「新建 Markdown」弹窗，填写标题、正文后直接保存到当前库。未开库禁用入口，保存失败保留草稿，保存期间防止重复提交。
+- Preload / Main / Core 增加白名单 import.markdown 接口；Core 校验输入，沿用 staging、原文/正文持久化、分块与 FTS 索引流程，无新增依赖或数据库迁移。
+- M2 Electron PoC 已通过：正文与代码块完整读回、标题保留、关键词可搜到、空正文被拒绝；现有采集/解析流程回归通过。

@@ -31,6 +31,11 @@ npm run package:mac:dmg
 npm run package:win   # Windows NSIS
 ```
 
+## 新建 Markdown 文档
+
+打开知识库后，在「文档」页点击「新建 Markdown」，填写标题与正文，点击「保存到知识库」。
+内容以 `.md` 原文和规范正文保存在当前库，并建立关键词索引，可阅读、收藏、添加标签和集合。
+
 ## 数据目录
 
 用户选择的自定义目录内包含 `library.json`、`knowledge.sqlite`、`content/`（原文/规范化 Markdown）、

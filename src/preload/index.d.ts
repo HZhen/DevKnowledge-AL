@@ -47,6 +47,7 @@ export interface DevKnowledgeApi {
     removeDocument(collectionId: string, documentId: string): Promise<unknown>
   }
   import: {
+    markdown(title: string, markdown: string): Promise<unknown>
     urls(urls: string[], options?: Record<string, unknown>): Promise<string>
     files(paths: string[]): Promise<unknown>
   }

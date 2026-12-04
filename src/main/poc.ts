@@ -201,6 +201,7 @@ async function runM1Poc(): Promise<unknown> {
 async function runM2Poc(): Promise<unknown> {
   const base = mkdtempSync(join(tmpdir(), 'devknowledge-m2-'))
   const results = {
+    authored: {} as Record<string, boolean>,
     markdown: {} as { duplicateSecond: boolean; versionCount: number; codePreserved: boolean },
     txt: {} as { imported: boolean },
     http: {} as { jobState: string; codePreserved: boolean; assetLocal: boolean; sample: string },
@@ -238,6 +239,21 @@ async function runM2Poc(): Promise<unknown> {
       duplicateSecond: second[0].duplicate,
       versionCount: mdDoc?.versions.length ?? 0,
       codePreserved: mdDoc ? docs.read(mdDoc.id).markdown.includes('```js') : false
+    }
+
+    const authoredText = '# 手写笔记\n\nMarkdownAuthorProbe 本地正文\n\n```js\nconst count = 1\n```'
+    const authored = importer.createMarkdown({ title: '手写标题', markdown: authoredText })
+    const authoredRead = docs.read(authored.documentId)
+    const authoredVersion = docs.list().find((d) => d.id === authored.documentId)
+    let emptyRejected = false
+    try { importer.createMarkdown({ title: '空正文', markdown: '  ' }) } catch { emptyRejected = true }
+    const authoredSearch = await new SearchService(() => library.database()).search({ query: 'MarkdownAuthorProbe', mode: 'keyword' })
+    results.authored = {
+      contentPreserved: authoredRead.markdown === authoredText,
+      titlePreserved: authoredRead.title === '手写标题',
+      savedAsMarkdown: authoredVersion?.sourceKind === 'file',
+      searchable: authoredSearch.hits.some((hit) => hit.documentId === authored.documentId),
+      emptyRejected
     }
 
     const txtPath = join(fixtures, 'sample.txt')
@@ -322,6 +338,7 @@ async function runM2Poc(): Promise<unknown> {
     results.cancel = { jobState: cancelJob.state }
 
     const allOk =
+      Object.values(results.authored).every((value) => value === true) &&
       results.markdown.duplicateSecond === true &&
       results.markdown.versionCount === 1 &&
       results.markdown.codePreserved === true &&

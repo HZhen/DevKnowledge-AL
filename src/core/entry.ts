@@ -167,6 +167,9 @@ async function handle(req: CoreRequest): Promise<void> {
         )
       )
       break
+    case 'import.markdown':
+      reply(req, true, importService.createMarkdown(req.payload))
+      break
     case 'import.files':
       reply(req, true, await importService.importFiles((payload.paths as string[]) ?? []))
       break

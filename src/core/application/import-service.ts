@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
@@ -68,6 +69,26 @@ export class ImportService {
       results.push(await this.handleFile(path))
     }
     return results
+  }
+
+  createMarkdown(input: unknown): ImportResult {
+    const parsed = z.object({
+      title: z.string().trim().min(1, '请输入标题').max(200, '标题最多 200 字'),
+      markdown: z.string().max(2_000_000, '正文过长').refine((text) => text.trim().length > 0, '请输入正文')
+    }).safeParse(input)
+    if (!parsed.success) {
+      throw new LibraryError('INVALID_REQUEST', parsed.error.issues[0].message)
+    }
+    const { title, markdown } = parsed.data
+    return this.persistDocument({
+      sourceKind: 'file',
+      sourceUri: `local-markdown:${randomUUID()}/${encodeURIComponent(title.replace(/\.md$/i, ''))}.md`,
+      title,
+      markdown,
+      format: 'markdown',
+      originalData: Buffer.from(markdown, 'utf8'),
+      originalExt: 'md'
+    })
   }
 
   listJobs(): { jobs: unknown[]; items: TaskItemRow[] } {

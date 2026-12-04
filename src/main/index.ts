@@ -105,6 +105,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('core:import.urls', (_e, payload: { urls: string[]; options?: Record<string, unknown> }) =>
     requestCore('import.urls', payload)
   )
+  ipcMain.handle('core:import.markdown', (_e, payload: unknown) =>
+    requestCore('import.markdown', payload)
+  )
   ipcMain.handle('core:import.files', (_e, payload: { paths: string[] }) =>
     requestCore('import.files', payload)
   )

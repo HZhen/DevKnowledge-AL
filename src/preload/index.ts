@@ -64,6 +64,8 @@ const api = {
       ipcRenderer.invoke('core:collection.removeDocument', { collectionId, documentId })
   },
   import: {
+    markdown: (title: string, markdown: string): Promise<unknown> =>
+      ipcRenderer.invoke('core:import.markdown', { title, markdown }),
     urls: (urls: string[], options: Record<string, unknown> = {}): Promise<string> =>
       ipcRenderer.invoke('core:import.urls', { urls, options }),
     files: (paths: string[]): Promise<unknown> => ipcRenderer.invoke('core:import.files', { paths })
