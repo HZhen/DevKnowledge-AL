@@ -46,6 +46,7 @@ export class DocumentRepository {
   }
 
   list(options: {
+    deletedOnly?: boolean
     query?: string
     favoriteOnly?: boolean
     tagId?: string
@@ -53,7 +54,7 @@ export class DocumentRepository {
     limit?: number
     offset?: number
   } = {}): DocumentRow[] {
-    const where: string[] = ['d.deleted_at IS NULL']
+    const where: string[] = [options.deletedOnly ? 'd.deleted_at IS NOT NULL' : 'd.deleted_at IS NULL']
     const params: unknown[] = []
     if (options.query) {
       where.push('d.title LIKE ?')

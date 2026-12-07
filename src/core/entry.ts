@@ -1,3 +1,6 @@
+import { modelConfigSchema } from './infrastructure/ai/config'
+import { createEmbeddingProvider } from './infrastructure/ai/embedding'
+import { createChatProvider } from './infrastructure/ai/chat'
 import { randomUUID } from 'node:crypto'
 import { runDatabaseSelfTest } from './infrastructure/database/self-test'
 import { ChatService } from './application/chat-service'
@@ -194,6 +197,13 @@ async function handle(req: CoreRequest): Promise<void> {
     case 'document.read':
       reply(req, true, documentService.read(String(payload.documentId), payload.versionId as string | undefined))
       break
+    case 'document.restore':
+      documentService.restore(String(payload.documentId))
+      reply(req, true, { ok: true })
+      break
+    case 'document.export':
+      reply(req, true, documentService.exportMarkdown(String(payload.documentId), payload.versionId as string | undefined))
+      break
     case 'document.favorite':
       documentService.favorite(String(payload.documentId), Boolean(payload.favorite))
       reply(req, true, { ok: true })
@@ -237,8 +247,25 @@ async function handle(req: CoreRequest): Promise<void> {
     case 'search.indexStatus':
       reply(req, true, libraryService.status().open ? searchService.indexStatus() : { activeProfileId: null, profiles: [] })
       break
+    case 'ai.test': {
+      const config = modelConfigSchema.parse(payload.config)
+      const signal = AbortSignal.timeout(15000)
+      if (payload.target === 'embedding') {
+        const vectors = await createEmbeddingProvider(config).embed(['连接测试'], signal)
+        if (vectors.length !== 1 || !vectors[0].length || vectors[0].some((n) => !Number.isFinite(n))) throw new Error('向量响应无效')
+      } else {
+        let received = false
+        for await (const event of createChatProvider(config).stream([{ role: 'user', content: '请回复 OK' }], signal)) {
+          if (event.type === 'error') throw new Error(event.message)
+          if ((event.type === 'delta' || event.type === 'done') && event.text) received = true
+        }
+        if (!received) throw new Error('模型没有返回文本')
+      }
+      reply(req, true, { ok: true })
+      break
+    }
     case 'embedding.configure': {
-      const config = payload as { kind: string; baseUrl: string; model: string }
+      const { apiKey: _key, ...config } = modelConfigSchema.parse(payload)
       new LibraryMetaRepository(libraryService.database()).set('embedding_config', JSON.stringify(config))
       reply(req, true, { ok: true })
       break
@@ -253,7 +280,7 @@ async function handle(req: CoreRequest): Promise<void> {
       reply(req, true, libraryService.status().open ? chatService.listMessages(String(payload.conversationId)) : [])
       break
     case 'chat.configure': {
-      const config = payload as { kind: string; baseUrl: string; model: string }
+      const { apiKey: _key, ...config } = modelConfigSchema.parse(payload)
       new LibraryMetaRepository(libraryService.database()).set('chat_config', JSON.stringify(config))
       reply(req, true, { ok: true })
       break

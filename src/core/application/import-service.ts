@@ -1,3 +1,4 @@
+import { tokenize } from '../infrastructure/search/tokenizer'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -73,22 +74,29 @@ export class ImportService {
 
   createMarkdown(input: unknown): ImportResult {
     const parsed = z.object({
+      documentId: z.string().uuid().optional(),
       title: z.string().trim().min(1, '请输入标题').max(200, '标题最多 200 字'),
       markdown: z.string().max(2_000_000, '正文过长').refine((text) => text.trim().length > 0, '请输入正文')
     }).safeParse(input)
     if (!parsed.success) {
       throw new LibraryError('INVALID_REQUEST', parsed.error.issues[0].message)
     }
-    const { title, markdown } = parsed.data
-    return this.persistDocument({
+    const { title, markdown, documentId } = parsed.data
+    const existing = documentId ? new DocumentRepository(this.library.database()).get(documentId) : undefined
+    if (documentId && (!existing || existing.deleted_at || !existing.source_uri.startsWith('local-markdown:'))) {
+      throw new LibraryError('INVALID_REQUEST', '仅支持编辑在应用内新建的 Markdown 文档')
+    }
+    const result = this.persistDocument({
       sourceKind: 'file',
-      sourceUri: `local-markdown:${randomUUID()}/${encodeURIComponent(title.replace(/\.md$/i, ''))}.md`,
+      sourceUri: existing?.source_uri ?? `local-markdown:${randomUUID()}/${encodeURIComponent(title.replace(/\.md$/i, ''))}.md`,
       title,
       markdown,
       format: 'markdown',
       originalData: Buffer.from(markdown, 'utf8'),
       originalExt: 'md'
     })
+    this.library.database().prepare('UPDATE documents SET title = ?, updated_at = ? WHERE id = ?').run(title, new Date().toISOString(), result.documentId)
+    return result
   }
 
   listJobs(): { jobs: unknown[]; items: TaskItemRow[] } {
@@ -198,6 +206,15 @@ export class ImportService {
     if (existingDoc) {
       const existingVersion = versionRepo.findByDocumentAndHash(existingDoc.id, contentHash)
       if (existingVersion) {
+        if (input.sourceUri.startsWith('local-markdown:')) {
+          db.transaction(() => {
+            documentRepo.setCurrentVersion(existingDoc.id, existingVersion.id)
+            new ChunkRepository(db).removeFtsForOldVersions(existingDoc.id, existingVersion.id)
+            db.prepare('DELETE FROM chunk_fts WHERE rowid IN (SELECT id FROM chunks WHERE version_id = ?)').run(existingVersion.id)
+            const rows = db.prepare('SELECT id, heading_path, content FROM chunks WHERE version_id = ?').all(existingVersion.id) as { id: number; heading_path: string; content: string }[]
+            for (const row of rows) db.prepare('INSERT INTO chunk_fts(rowid, title_tokens, heading_tokens, body_tokens) VALUES (?, ?, ?, ?)').run(row.id, tokenize(input.title).join(' '), tokenize(row.heading_path).join(' '), tokenize(row.content).join(' '))
+          })()
+        }
         return { documentId: existingDoc.id, versionId: existingVersion.id, created: false, duplicate: true }
       }
     }

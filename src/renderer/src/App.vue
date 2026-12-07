@@ -25,6 +25,7 @@ onMounted(() => {
         <el-menu-item index="/documents">
           <span>文档</span>
         </el-menu-item>
+        <el-menu-item index="/trash"><span>回收站</span></el-menu-item>
         <el-menu-item index="/tasks">
           <span>任务</span>
         </el-menu-item>

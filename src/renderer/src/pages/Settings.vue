@@ -4,6 +4,7 @@ import { useSettingsStore } from '../stores/settings'
 
 const settings = useSettingsStore()
 const selfTest = ref('')
+const busy = ref(false)
 const embedKind = ref<'ollama' | 'openai'>('ollama')
 const embedBaseUrl = ref('http://127.0.0.1:11434')
 const embedModel = ref('')
@@ -16,29 +17,50 @@ const chatApiKey = ref('')
 const chatStatus = ref('')
 
 onMounted(async () => {
+  try {
+    const config = await window.api.ai.config() as { embedding?: { kind: 'ollama' | 'openai'; baseUrl: string; model: string }; chat?: { kind: 'ollama' | 'openai'; baseUrl: string; model: string } }
+    if (config.embedding) { embedKind.value = config.embedding.kind; embedBaseUrl.value = config.embedding.baseUrl; embedModel.value = config.embedding.model }
+    if (config.chat) { chatKind.value = config.chat.kind; chatBaseUrl.value = config.chat.baseUrl; chatModel.value = config.chat.model }
+    if (await window.api.credential.has('embedding.apiKey')) embedStatus.value = '已保存 API Key，留空则保留'
+    if (await window.api.credential.has('chat.apiKey')) chatStatus.value = '已保存 API Key，留空则保留'
+  } catch (err) { chatStatus.value = String(err) }
   await loadIndexStatus()
 })
 
-async function saveEmbedding(): Promise<void> {
-  await window.api.embedding.configure({ kind: embedKind.value, baseUrl: embedBaseUrl.value, model: embedModel.value })
-  if (embedApiKey.value) {
-    await window.api.credential.set('embedding.apiKey', embedApiKey.value)
-  }
-  embedStatus.value = '配置已保存（密钥已加密存储）'
+function configFor(target: 'embedding' | 'chat'): { kind: string; baseUrl: string; model: string } {
+  const config = target === 'embedding'
+    ? { kind: embedKind.value, baseUrl: embedBaseUrl.value.trim(), model: embedModel.value.trim() }
+    : { kind: chatKind.value, baseUrl: chatBaseUrl.value.trim(), model: chatModel.value.trim() }
+  if (!config.model) throw new Error('请填写模型名')
+  const url = new URL(config.baseUrl)
+  if (!['http:', 'https:'].includes(url.protocol)) throw new Error('服务地址必须是 HTTP 或 HTTPS')
+  return config
 }
-
-async function buildIndex(): Promise<void> {
+async function perform(target: 'embedding' | 'chat', action: 'save' | 'test' | 'build'): Promise<void> {
+  if (busy.value) return
+  busy.value = true
+  const status = target === 'embedding' ? embedStatus : chatStatus
+  const key = target === 'embedding' ? embedApiKey : chatApiKey
   try {
-    const result = await window.api.embedding.build({
-      kind: embedKind.value,
-      baseUrl: embedBaseUrl.value,
-      model: embedModel.value
-    })
-    embedStatus.value = `索引构建完成：${JSON.stringify(result)}`
-  } catch (err) {
-    embedStatus.value = err instanceof Error ? err.message : String(err)
-  }
+    const config = configFor(target)
+    if (action === 'test') {
+      await window.api.ai.test(target, { ...config, apiKey: key.value || undefined })
+      status.value = '连接测试成功'
+    } else {
+      if (key.value) await window.api.credential.set(`${target}.apiKey`, key.value)
+      if (target === 'embedding') await window.api.embedding.configure(config)
+      else await window.api.chat.configure(config)
+      key.value = ''
+      if (action === 'build') {
+        await window.api.embedding.build(config)
+        status.value = '索引更新完成，新增内容已补齐，旧版本已清理'
+      } else status.value = '配置已保存，已保存的密钥会继续使用'
+    }
+  } catch (err) { status.value = err instanceof Error ? err.message : String(err) }
+  finally { busy.value = false }
 }
+async function saveEmbedding(): Promise<void> { await perform('embedding', 'save') }
+async function buildIndex(): Promise<void> { await perform('embedding', 'build') }
 
 async function loadIndexStatus(): Promise<void> {
   try {
@@ -52,13 +74,7 @@ async function loadIndexStatus(): Promise<void> {
   }
 }
 
-async function saveChat(): Promise<void> {
-  await window.api.chat.configure({ kind: chatKind.value, baseUrl: chatBaseUrl.value, model: chatModel.value })
-  if (chatApiKey.value) {
-    await window.api.credential.set('chat.apiKey', chatApiKey.value)
-  }
-  chatStatus.value = '聊天模型配置已保存（密钥已加密存储）'
-}
+async function saveChat(): Promise<void> { await perform('chat', 'save') }
 
 async function runCredentialSelfTest(): Promise<void> {
   const key = 'settings-self-test'
@@ -102,7 +118,7 @@ async function runCredentialSelfTest(): Promise<void> {
 
     <el-card class="block">
       <template #header>Embedding（向量检索）</template>
-      <div class="form">
+      <fieldset class="form" :disabled="busy">
         <el-select v-model="embedKind" style="width: 160px">
           <el-option label="Ollama 本地" value="ollama" />
           <el-option label="OpenAI 兼容" value="openai" />
@@ -111,14 +127,15 @@ async function runCredentialSelfTest(): Promise<void> {
         <el-input v-model="embedModel" placeholder="模型名" style="width: 200px" />
         <el-input v-model="embedApiKey" type="password" placeholder="API Key（云端）" style="width: 220px" show-password />
         <el-button type="primary" @click="saveEmbedding()">保存</el-button>
-        <el-button @click="buildIndex()">构建索引</el-button>
-      </div>
+        <el-button @click="buildIndex()">更新索引</el-button>
+        <el-button @click="perform('embedding', 'test')">测试连接</el-button>
+      </fieldset>
       <el-alert v-if="embedStatus" type="info" :title="embedStatus" :closable="false" class="block" />
     </el-card>
 
     <el-card class="block">
       <template #header>聊天模型（问答）</template>
-      <div class="form">
+      <fieldset class="form" :disabled="busy">
         <el-select v-model="chatKind" style="width: 160px">
           <el-option label="Ollama 本地" value="ollama" />
           <el-option label="OpenAI 兼容" value="openai" />
@@ -127,7 +144,8 @@ async function runCredentialSelfTest(): Promise<void> {
         <el-input v-model="chatModel" placeholder="模型名" style="width: 200px" />
         <el-input v-model="chatApiKey" type="password" placeholder="API Key（云端）" style="width: 220px" show-password />
         <el-button type="primary" @click="saveChat()">保存</el-button>
-      </div>
+        <el-button @click="perform('chat', 'test')">测试连接</el-button>
+      </fieldset>
       <el-alert v-if="chatStatus" type="info" :title="chatStatus" :closable="false" class="block" />
     </el-card>
   </div>
@@ -139,6 +157,9 @@ async function runCredentialSelfTest(): Promise<void> {
 }
 
 .form {
+  border: 0;
+  padding: 0;
+  margin: 0;
   display: flex;
   gap: 8px;
   flex-wrap: wrap;

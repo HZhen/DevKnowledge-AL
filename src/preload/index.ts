@@ -39,6 +39,8 @@ const api = {
     delete: (key: string): Promise<void> => ipcRenderer.invoke('credential:delete', key)
   },
   document: {
+    restore: (documentId: string): Promise<unknown> => ipcRenderer.invoke('core:document.restore', { documentId }),
+    export: (documentId: string, versionId?: string): Promise<{ canceled: boolean }> => ipcRenderer.invoke('core:document.export', { documentId, versionId }),
     list: (options: Record<string, unknown> = {}): Promise<unknown> =>
       ipcRenderer.invoke('core:document.list', options),
     read: (documentId: string, versionId?: string): Promise<unknown> =>
@@ -64,8 +66,8 @@ const api = {
       ipcRenderer.invoke('core:collection.removeDocument', { collectionId, documentId })
   },
   import: {
-    markdown: (title: string, markdown: string): Promise<unknown> =>
-      ipcRenderer.invoke('core:import.markdown', { title, markdown }),
+    markdown: (title: string, markdown: string, documentId?: string): Promise<unknown> =>
+      ipcRenderer.invoke('core:import.markdown', { title, markdown, documentId }),
     urls: (urls: string[], options: Record<string, unknown> = {}): Promise<string> =>
       ipcRenderer.invoke('core:import.urls', { urls, options }),
     files: (paths: string[]): Promise<unknown> => ipcRenderer.invoke('core:import.files', { paths })
@@ -103,6 +105,7 @@ const api = {
       ipcRenderer.invoke('core:chat.configure', config)
   },
   ai: {
+    test: (target: string, config: Record<string, unknown>): Promise<unknown> => ipcRenderer.invoke('core:ai.test', { target, config }),
     config: (): Promise<unknown> => ipcRenderer.invoke('core:ai.config')
   },
   theme: {

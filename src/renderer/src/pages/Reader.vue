@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MarkdownEditor from '../components/MarkdownEditor.vue'
+import { useLibraryStore } from '../stores/library'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -6,6 +8,8 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { useDocumentsStore, type DocItem, type DocVersion } from '../stores/documents'
 
+const editing = ref(false)
+const library = useLibraryStore()
 const route = useRoute()
 const documentsStore = useDocumentsStore()
 const doc = ref<{ markdown: string; title: string; sourceUri: string; versionId: string } | null>(null)
@@ -37,6 +41,13 @@ async function onVersionChange(versionId: string): Promise<void> {
   await load()
 }
 
+async function exportMarkdown(): Promise<void> {
+  try {
+    const result = await window.api.document.export(String(route.params.id), doc.value?.versionId)
+    if (!result.canceled) ElMessage.success('Markdown 正文已导出（未复制图片附件）')
+  } catch (err) { ElMessage.error(String(err)) }
+}
+
 function onContentClick(event: MouseEvent): void {
   const target = event.target as HTMLElement
   const pre = target.closest('pre')
@@ -61,6 +72,11 @@ function onContentClick(event: MouseEvent): void {
         </el-select>
       </div>
     </div>
+    <el-button v-if="doc?.sourceUri.startsWith('local-markdown:')" @click="selectedVersion = undefined; load().then(() => editing = true)">编辑 Markdown</el-button>
+    <el-dialog v-model="editing" title="编辑 Markdown" width="92vw" :close-on-click-modal="false" :show-close="false" :close-on-press-escape="false" destroy-on-close>
+      <MarkdownEditor v-if="doc && editing" :draft-key="`md-draft:${library.info?.meta.libraryId}:${route.params.id}`" :title="doc.title" :markdown="doc.markdown" :document-id="String(route.params.id)" @close="editing = false" @saved="editing = false; selectedVersion = undefined; load()" />
+    </el-dialog>
+    <el-button v-if="doc" @click="exportMarkdown">导出 Markdown 正文</el-button>
     <el-card class="body">
       <div class="reader markdown-body" v-html="html" @click="onContentClick"></div>
     </el-card>

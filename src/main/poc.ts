@@ -256,6 +256,24 @@ async function runM2Poc(): Promise<unknown> {
       emptyRejected
     }
 
+    const revised = importer.createMarkdown({ documentId: authored.documentId, title: '修改后的标题', markdown: authoredText + '\n新版正文' })
+    const revisedRead = docs.read(authored.documentId)
+    results.authored.editSaved = revisedRead.markdown.endsWith('新版正文') && revisedRead.title === '修改后的标题'
+    results.authored.historyPreserved = docs.read(authored.documentId, authored.versionId).markdown === authoredText
+    results.authored.twoVersions = docs.list().find((d) => d.id === authored.documentId)?.versions.length === 2
+    importer.createMarkdown({ documentId: authored.documentId, title: '回到原文', markdown: authoredText })
+    results.authored.restoreBody = docs.read(authored.documentId).versionId === authored.versionId
+    results.authored.versionChanged = revised.versionId !== authored.versionId
+    docs.favorite(authored.documentId, true)
+    docs.addTag(authored.documentId, '恢复测试')
+    docs.delete(authored.documentId)
+    results.authored.inTrash = docs.list({ deletedOnly: true }).some((d) => d.id === authored.documentId) && !docs.list().some((d) => d.id === authored.documentId)
+    docs.restore(authored.documentId)
+    const restored = docs.list().find((d) => d.id === authored.documentId)
+    results.authored.restored = !!restored?.favorite && restored.tags.some((t) => t.name === '恢复测试') && restored.versions.length === 2
+    results.authored.exported = docs.exportMarkdown(authored.documentId).markdown === authoredText
+    results.authored.exportHistory = docs.exportMarkdown(authored.documentId, revised.versionId).markdown.endsWith('新版正文')
+
     const txtPath = join(fixtures, 'sample.txt')
     await importer.importFiles([txtPath])
     results.txt = { imported: docs.list().some((d) => d.sourceUri === txtPath) }
@@ -368,6 +386,7 @@ async function runM3Poc(): Promise<unknown> {
     hybrid: {} as { ok: boolean },
     filter: {} as { keyword: boolean; vector: boolean },
     modelSwitch: {} as { profiles: number; oldRetained: boolean; newActive: boolean },
+    incremental: {} as { ok: boolean },
     fallback: {} as { degraded: boolean; hits: number }
   }
   try {
@@ -397,7 +416,8 @@ async function runM3Poc(): Promise<unknown> {
     results.keyword = { ok: keyword.hits.length > 0 && keyword.hits.some((h) => h.title.includes('全文检索')) }
 
     const fake = { kind: 'fake' as const, model: 'test', baseUrl: '', dimensions: 8 }
-    const vector = await search.search({ query: '余弦相似度', mode: 'vector', embedding: fake })
+    const exactChunk = (library.database().prepare('SELECT content FROM chunks WHERE version_id = ? ORDER BY ordinal LIMIT 1').get(importedA.versionId) as { content: string }).content
+    const vector = await search.search({ query: exactChunk, mode: 'vector', embedding: fake })
     results.vector = { ok: vector.hits.length > 0, topDoc: vector.hits[0]?.title ?? '' }
 
     const hybrid = await search.search({ query: '检索', mode: 'hybrid', embedding: fake })
@@ -406,7 +426,7 @@ async function runM3Poc(): Promise<unknown> {
     docs.addTag(importedA.documentId, '向量专题')
     const tag = docs.list().find((d) => d.id === importedA.documentId)?.tags[0]
     const filterKeyword = await search.search({ query: '向量', mode: 'keyword', tagId: tag?.id })
-    const filterVector = await search.search({ query: '向量', mode: 'vector', embedding: fake, tagId: tag?.id })
+    const filterVector = await search.search({ query: exactChunk, mode: 'vector', embedding: fake, tagId: tag?.id })
     results.filter = {
       keyword: filterKeyword.hits.some((h) => h.documentId === importedA.documentId),
       vector: filterVector.hits.some((h) => h.documentId === importedA.documentId)
@@ -414,6 +434,16 @@ async function runM3Poc(): Promise<unknown> {
 
     const index = new EmbeddingIndexService(() => library.database())
     await index.ensureActive(fake)
+    const added = importer.createMarkdown({ title: '增量测试', markdown: '# 增量测试\n\nIncrementalProbe' })
+    await index.ensureActive(fake)
+    const firstRead = docs.read(added.documentId)
+    importer.createMarkdown({ documentId: added.documentId, title: '修改', markdown: '# 修改\n\nIncrementalRevised' })
+    await index.ensureActive(fake)
+    const activeProfile = index.indexStatus().profiles.find((p) => p.id === index.indexStatus().activeProfileId)!
+    const db = library.database()
+    const missing = db.prepare(`SELECT COUNT(*) AS n FROM chunks c JOIN documents d ON d.current_version_id = c.version_id LEFT JOIN ${activeProfile.vector_table} vec ON vec.chunk_id = c.id WHERE d.deleted_at IS NULL AND vec.chunk_id IS NULL`).get() as { n: number }
+    const stale = db.prepare(`SELECT COUNT(*) AS n FROM ${activeProfile.vector_table} vec JOIN chunks c ON c.id = vec.chunk_id WHERE c.version_id = ?`).get(firstRead.versionId) as { n: number }
+    results.incremental = { ok: missing.n === 0 && stale.n === 0 }
     await index.ensureActive({ ...fake, model: 'test2' })
     const status = index.indexStatus()
     results.modelSwitch = {
@@ -432,6 +462,7 @@ async function runM3Poc(): Promise<unknown> {
     results.fallback = { degraded: broken.degraded, hits: broken.hits.length }
 
     const allOk =
+      results.incremental.ok &&
       results.keyword.ok &&
       results.vector.ok &&
       results.hybrid.ok &&

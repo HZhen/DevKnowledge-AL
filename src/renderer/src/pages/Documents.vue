@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MarkdownEditor from '../components/MarkdownEditor.vue'
 import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -16,35 +17,6 @@ onMounted(() => {
 })
 
 const createVisible = ref(false)
-const draftTitle = ref('')
-const draftMarkdown = ref('')
-const savingMarkdown = ref(false)
-const createError = ref('')
-
-async function saveMarkdown(): Promise<void> {
-  if (savingMarkdown.value) return
-  createError.value = ''
-  if (!draftTitle.value.trim() || !draftMarkdown.value.trim()) {
-    createError.value = '请填写标题和 Markdown 正文'
-    return
-  }
-  savingMarkdown.value = true
-  try {
-    await window.api.import.markdown(draftTitle.value, draftMarkdown.value)
-    createVisible.value = false
-    draftTitle.value = ''
-    draftMarkdown.value = ''
-    docStore.query = ''
-    docStore.favoriteOnly = false
-    await reload()
-    ElMessage.success('Markdown 文档已保存到知识库')
-  } catch (err) {
-    createError.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    savingMarkdown.value = false
-  }
-}
-
 function reload(): Promise<void> {
   return docStore.load()
 }
@@ -95,7 +67,7 @@ async function addCollection(): Promise<void> {
 
 async function removeDocument(item: DocItem): Promise<void> {
   try {
-    await ElMessageBox.confirm(`删除「${item.title}」？删除为软删除，可从数据库恢复。`, '确认删除')
+    await ElMessageBox.confirm(`删除「${item.title}」？文档将移入回收站，可随时恢复。`, '确认删除')
     await docStore.remove(item)
   } catch {
     // 取消
@@ -106,7 +78,7 @@ async function removeDocument(item: DocItem): Promise<void> {
 <template>
   <div>
     <h2>文档</h2>
-    <el-button type="primary" :disabled="!libraryOpen" @click="createVisible = true; createError = ''">
+    <el-button type="primary" :disabled="!libraryOpen" @click="createVisible = true">
       新建 Markdown
     </el-button>
     <el-dialog
@@ -114,28 +86,10 @@ async function removeDocument(item: DocItem): Promise<void> {
       title="新建 Markdown 文档"
       width="min(800px, 92vw)"
       :close-on-click-modal="false"
-      :close-on-press-escape="!savingMarkdown"
-      :show-close="!savingMarkdown"
+      :close-on-press-escape="false"
+      :show-close="false"
     >
-      <el-form label-position="top" @submit.prevent="saveMarkdown()">
-        <el-form-item label="标题" required>
-          <el-input v-model="draftTitle" maxlength="200" show-word-limit placeholder="例如：Vue 学习笔记" :disabled="savingMarkdown" />
-        </el-form-item>
-        <el-form-item label="Markdown 正文" required>
-          <el-input
-            v-model="draftMarkdown"
-            type="textarea"
-            :rows="16"
-            placeholder="在这里填写 Markdown 内容，支持标题、列表、代码块等"
-            :disabled="savingMarkdown"
-          />
-        </el-form-item>
-      </el-form>
-      <el-alert v-if="createError" type="error" :title="createError" :closable="false" />
-      <template #footer>
-        <el-button :disabled="savingMarkdown" @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="savingMarkdown" @click="saveMarkdown()">保存到知识库</el-button>
-      </template>
+      <MarkdownEditor v-if="createVisible" :draft-key="`md-draft:${libraryStore.info?.meta.libraryId}:new`" @close="createVisible = false" @saved="createVisible = false; reload()" />
     </el-dialog>
 
     <el-card class="block">

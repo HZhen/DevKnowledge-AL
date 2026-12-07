@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AppConfigStore, type ThemeSetting } from './config'
 import { requestCore, setCoreEventRelay } from './core'
@@ -115,6 +116,15 @@ app.whenReady().then(async () => {
   ipcMain.handle('core:task.cancel', (_e, payload: { jobId: string }) => requestCore('task.cancel', payload))
   ipcMain.handle('core:task.retry', (_e, payload: { jobId: string }) => requestCore('task.retry', payload))
 
+  ipcMain.handle('core:document.restore', (_e, payload: { documentId: string }) => requestCore('document.restore', payload))
+  ipcMain.handle('core:document.export', async (_e, payload: { documentId: string; versionId?: string }) => {
+    const doc = await requestCore('document.export', payload) as { title: string; markdown: string }
+    const safeName = (doc.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100) || '文档').replace(/\.md$/i, '') + '.md'
+    const result = await dialog.showSaveDialog({ title: '导出 Markdown 正文（不复制附件）', defaultPath: safeName, filters: [{ name: 'Markdown', extensions: ['md'] }] })
+    if (result.canceled || !result.filePath) return { canceled: true }
+    await writeFile(result.filePath, doc.markdown, 'utf8')
+    return { canceled: false }
+  })
   ipcMain.handle('core:document.list', (_e, options: Record<string, unknown>) =>
     requestCore('document.list', options)
   )
@@ -150,8 +160,10 @@ app.whenReady().then(async () => {
     'core:search.search',
     async (_e, payload: { query: string; mode?: string; embedding?: Record<string, unknown> }) => {
       const apiKey = await credentials.get('embedding.apiKey')
-      const embedding = payload.embedding
-        ? { ...payload.embedding, apiKey: apiKey ?? undefined }
+      const saved = await requestCore('ai.config') as { embedding?: Record<string, unknown> }
+      const selected = payload.embedding ?? saved.embedding
+      const embedding = selected
+        ? { ...selected, apiKey: apiKey ?? undefined }
         : undefined
       return requestCore('search.search', { ...payload, embedding })
     }
@@ -174,6 +186,10 @@ app.whenReady().then(async () => {
   ipcMain.handle('core:chat.configure', (_e, payload: { kind: string; baseUrl: string; model: string }) =>
     requestCore('chat.configure', payload)
   )
+  ipcMain.handle('core:ai.test', async (_e, payload: { target: string; config: Record<string, unknown> }) => {
+    const key = await credentials.get(payload.target === 'embedding' ? 'embedding.apiKey' : 'chat.apiKey')
+    return requestCore('ai.test', { ...payload, config: { ...payload.config, apiKey: payload.config.apiKey || key || undefined } })
+  })
   ipcMain.handle('core:ai.config', () => requestCore('ai.config'))
   ipcMain.handle('core:chat.cancel', (_e, payload: { streamId: string }) =>
     requestCore('chat.cancel', payload)

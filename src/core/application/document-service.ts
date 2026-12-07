@@ -23,6 +23,7 @@ export class DocumentService {
   constructor(private readonly library: LibraryService) {}
 
   list(options: {
+    deletedOnly?: boolean
     query?: string
     favoriteOnly?: boolean
     tagId?: string
@@ -59,7 +60,7 @@ export class DocumentService {
       : document.current_version_id
         ? new VersionRepository(db).get(document.current_version_id)
         : undefined
-    if (!version) throw new LibraryError('NOT_FOUND', '文档版本不存在')
+    if (!version || version.document_id !== documentId) throw new LibraryError('NOT_FOUND', '文档版本不存在')
 
     const root = this.library.currentDir
     if (!root) throw new LibraryError('LIBRARY_NOT_OPEN', '尚未打开知识库')
@@ -73,6 +74,19 @@ export class DocumentService {
     const markdown = readFileSync(absolutePath, 'utf8')
       .replace(/\.\.\/\.\.\/\.\.\/assets\//g, `file://${root.replace(/\/$/, '')}/assets/`)
     return { markdown, title: document.title, sourceUri: document.source_uri, versionId: version.id }
+  }
+
+  restore(documentId: string): void {
+    const db = this.library.database()
+    const document = new DocumentRepository(db).get(documentId)
+    if (!document) throw new LibraryError('NOT_FOUND', '文档不存在')
+    db.prepare('UPDATE documents SET deleted_at = NULL, updated_at = ? WHERE id = ?').run(new Date().toISOString(), documentId)
+  }
+
+  exportMarkdown(documentId: string, versionId?: string): { title: string; markdown: string } {
+    const view = this.read(documentId, versionId)
+    // Markdown 正文导出；附件保持本地引用，不复制附件。
+    return { title: view.title, markdown: view.markdown }
   }
 
   favorite(documentId: string, favorite: boolean): void {

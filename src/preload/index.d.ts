@@ -30,6 +30,8 @@ export interface DevKnowledgeApi {
     delete(key: string): Promise<void>
   }
   document: {
+    restore(documentId: string): Promise<unknown>
+    export(documentId: string, versionId?: string): Promise<{ canceled: boolean }>
     list(options?: Record<string, unknown>): Promise<unknown>
     read(documentId: string, versionId?: string): Promise<unknown>
     favorite(documentId: string, favorite: boolean): Promise<unknown>
@@ -47,7 +49,7 @@ export interface DevKnowledgeApi {
     removeDocument(collectionId: string, documentId: string): Promise<unknown>
   }
   import: {
-    markdown(title: string, markdown: string): Promise<unknown>
+    markdown(title: string, markdown: string, documentId?: string): Promise<unknown>
     urls(urls: string[], options?: Record<string, unknown>): Promise<string>
     files(paths: string[]): Promise<unknown>
   }
@@ -73,6 +75,7 @@ export interface DevKnowledgeApi {
     configure(config: { kind: string; baseUrl: string; model: string }): Promise<unknown>
   }
   ai: {
+    test(target: string, config: Record<string, unknown>): Promise<unknown>
     config(): Promise<unknown>
   }
   theme: {

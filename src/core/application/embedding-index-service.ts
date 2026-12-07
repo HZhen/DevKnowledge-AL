@@ -37,10 +37,7 @@ export class EmbeddingIndexService {
     const fingerprint = embeddingFingerprint(config, dimensions, metric, CHUNKER_VERSION)
 
     const existing = findProfileByFingerprint(db, fingerprint)
-    if (existing && existing.state === 'ready') {
-      setActiveProfile(db, existing.id)
-      return { profileId: existing.id, state: 'ready', built: false }
-    }
+
 
     const profile = existing ?? createProfile(db, {
       provider: config.kind,
@@ -58,7 +55,7 @@ export class EmbeddingIndexService {
       setActiveProfile(db, profile.id)
       return { profileId: profile.id, state: 'ready', built: true }
     } catch (err) {
-      setProfileState(db, profile.id, 'failed')
+      if (profile.state !== 'ready') setProfileState(db, profile.id, 'failed')
       throw err
     }
   }
@@ -82,29 +79,37 @@ export class EmbeddingIndexService {
       )
       .all() as { chunkId: number; text: string }[]
 
-    const mark = db.prepare(
-      'INSERT OR REPLACE INTO chunk_embeddings(profile_id, chunk_id, state) VALUES (?, ?, ?)'
-    )
-
-    for (let offset = 0; offset < chunks.length; offset += BATCH_SIZE) {
+    const currentIds = new Set(chunks.map((chunk) => chunk.chunkId))
+    const existingIds = new Set((db.prepare(`SELECT chunk_id AS id FROM ${profile.vector_table}`).all() as { id: number }[]).map((row) => row.id))
+    const pending = chunks.filter((chunk) => !existingIds.has(chunk.chunkId))
+    const staged: { id: number; vector: number[] }[] = []
+    for (let offset = 0; offset < pending.length; offset += BATCH_SIZE) {
       if (signal?.aborted) throw new Error('索引构建已取消')
-      const batch = chunks.slice(offset, offset + BATCH_SIZE)
-      const vectors = await provider.embed(
-        batch.map((chunk) => chunk.text),
-        signal ?? new AbortController().signal
-      )
-      const tx = db.transaction(() => {
-        batch.forEach((chunk, index) => {
-          upsertEmbedding(db, profile.vector_table, chunk.chunkId, vectors[index])
-          mark.run(profile.id, BigInt(chunk.chunkId), 'ready')
-        })
-      })
-      tx()
+      const batch = pending.slice(offset, offset + BATCH_SIZE)
+      const vectors = await provider.embed(batch.map((chunk) => chunk.text), signal ?? new AbortController().signal)
+      if (vectors.length !== batch.length || vectors.some((v) => v.length !== profile.dimensions || v.some((n) => !Number.isFinite(n)))) {
+        throw new Error('向量响应数量、维度或数值不正确')
+      }
+      batch.forEach((chunk, i) => staged.push({ id: chunk.chunkId, vector: vectors[i] }))
     }
+    if (signal?.aborted) throw new Error('索引构建已取消')
+    const latest = db.prepare(`SELECT c.id FROM chunks c JOIN document_versions v ON v.id = c.version_id JOIN documents d ON d.id = v.document_id WHERE v.id = d.current_version_id AND d.deleted_at IS NULL`).all() as { id: number }[]
+    if (latest.length !== currentIds.size || latest.some((row) => !currentIds.has(row.id))) {
+      throw new Error('文档在构建期间发生变化，请重试更新索引')
+    }
+    db.transaction(() => {
+      for (const id of existingIds) {
+        if (!currentIds.has(id)) {
+          db.prepare(`DELETE FROM ${profile.vector_table} WHERE chunk_id = ?`).run(BigInt(id))
+          db.prepare('DELETE FROM chunk_embeddings WHERE profile_id = ? AND chunk_id = ?').run(profile.id, id)
+        }
+      }
+      for (const row of staged) {
+        upsertEmbedding(db, profile.vector_table, row.id, row.vector)
+        db.prepare("INSERT OR REPLACE INTO chunk_embeddings(profile_id, chunk_id, state) VALUES (?, ?, 'ready')").run(profile.id, row.id)
+      }
+      if (countEmbeddings(db, profile.vector_table) !== chunks.length) throw new Error('向量索引数量不一致')
+    })()
 
-    const count = countEmbeddings(db, profile.vector_table)
-    if (count !== chunks.length) {
-      throw new Error(`向量索引数量不一致：期望 ${chunks.length}，实际 ${count}`)
-    }
   }
 }
